@@ -46,7 +46,7 @@ const ABAS = {
   FUNCIONARIOS: ['CT', 'COLABORADOR', 'MATRÍCULA'],
   EQUIPES: ['ID', 'USUÁRIO', 'DIA', 'PERÍODO', 'CLIMA', 'CONDIÇÃO', 'REGISTRADO EM', 'ATUALIZADO EM', 'EXCLUÍDO'],
   LANCAMENTOS: ['LANÇADO EM', 'USUÁRIO', 'DIA', 'EQUIPES', 'ENVIO Nº', 'ENVIADO PARA'],
-  ORDENS: ['ID EQUIPE', 'USUÁRIO', 'DIA', 'Nº', 'CT', 'ORDEM', 'PERÍODO', 'PESSOAS', 'QTD PESSOAS', 'OBSERVAÇÃO', 'ATUALIZADO EM']
+  ORDENS: ['ID EQUIPE', 'USUÁRIO', 'DIA', 'Nº', 'CT', 'ORDEM', 'PERÍODO', 'PESSOAS', 'QTD PESSOAS', 'OBSERVAÇÃO', 'ATUALIZADO EM', 'INÍCIO', 'FIM', 'HORAS']
 };
 
 /* ---------------- entradas ---------------- */
@@ -352,22 +352,32 @@ function equipeExcluir_(id, s) {
 
 const CTS_ = ['CAL', 'MEC', 'INS', 'AUT', 'ELE'];
 const PERIODOS_ = ['Manhã', 'Tarde'];
+const JANELA_ = { 'Manhã': ['07:00', '12:00'], 'Tarde': ['12:00', '18:00'] };
+const min_ = s => { const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(s || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+const dur_ = o => { const d = min_(o.fim) - min_(o.ini); return Math.floor(d / 60) + ':' + String(d % 60).padStart(2, '0'); };
 const rotuloPessoa_ = p => p.mat ? p.nome + ' - ' + p.mat : p.nome;
 
 function validarOrdens_(ordens) {
   if (ordens == null) return '';
   if (!Array.isArray(ordens)) return 'ordens inválidas';
-  const visto = {};
   for (let i = 0; i < ordens.length; i++) {
     const o = ordens[i] || {}, n = 'ordem ' + (i + 1);
     if (CTS_.indexOf(o.ct) < 0) return n + ': CT inválido';
     if (!/^\d{8}$/.test(String(o.ordem || ''))) return n + ': a ordem precisa ter 8 dígitos';
     if (PERIODOS_.indexOf(o.periodo) < 0) return n + ': período inválido';
+    const a = min_(o.ini), b = min_(o.fim), j = JANELA_[o.periodo];
+    if (a == null || b == null) return n + ': início e fim são obrigatórios';
+    if (a >= b) return n + ': o fim tem que ser depois do início';
+    if (a < min_(j[0]) || b > min_(j[1])) return n + ': na ' + o.periodo.toLowerCase() + ' o horário vai de ' + j[0] + ' às ' + j[1];
     if (!Array.isArray(o.pessoas) || !o.pessoas.length) return n + ': sem pessoas';
-    for (const p of o.pessoas) {
-      const k = (p.mat || p.nome) + '|' + o.periodo;
-      if (visto[k] != null) return String(p.nome) + ' está em duas ordens no mesmo período (' + o.periodo + ')';
-      visto[k] = i;
+  }
+  // a mesma pessoa não pode estar em duas ordens com horários que se sobrepõem
+  for (let i = 0; i < ordens.length; i++) for (let k = i + 1; k < ordens.length; k++) {
+    const x = ordens[i], y = ordens[k];
+    if (min_(x.ini) < min_(y.fim) && min_(y.ini) < min_(x.fim)) {
+      const ids = {}; x.pessoas.forEach(p => ids[p.mat || p.nome] = true);
+      const p = y.pessoas.find(p => ids[p.mat || p.nome]);
+      if (p) return String(p.nome) + ' está em ordens com horários que se sobrepõem (' + x.ini + '–' + x.fim + ' e ' + y.ini + '–' + y.fim + ')';
     }
   }
   return '';
@@ -382,16 +392,16 @@ function gravarOrdens_(id, ordens, s, dia, agora) {
   const aba = planilha_().getSheetByName('ORDENS');
   apagarOrdens_(aba, id);
   const linhas = ordens.map((o, i) => [id, s.usuario, "'" + dia, i + 1, o.ct, "'" + o.ordem, o.periodo,
-    o.pessoas.map(rotuloPessoa_).join('\n'), o.pessoas.length, o.obs || '', "'" + agora]);
+    o.pessoas.map(rotuloPessoa_).join('\n'), o.pessoas.length, o.obs || '', "'" + agora, "'" + o.ini, "'" + o.fim, "'" + dur_(o)]);
   if (linhas.length) aba.getRange(aba.getLastRow() + 1, 1, linhas.length, linhas[0].length).setValues(linhas);
 }
 function ordensPorEquipe_(dia, s) {
   const aba = planilha_().getSheetByName('ORDENS'), out = {};
   if (aba.getLastRow() < 2) return out;
-  aba.getRange(2, 1, aba.getLastRow() - 1, 10).getDisplayValues()
+  aba.getRange(2, 1, aba.getLastRow() - 1, 13).getDisplayValues()
     .filter(r => r[1] === s.usuario && r[2] === String(dia || ''))
     .sort((a, b) => Number(a[3]) - Number(b[3]))
-    .forEach(r => (out[r[0]] = out[r[0]] || []).push({ ct: r[4], ordem: r[5], periodo: r[6], obs: r[9],
+    .forEach(r => (out[r[0]] = out[r[0]] || []).push({ ct: r[4], ordem: r[5], periodo: r[6], obs: r[9], ini: r[11], fim: r[12],
       pessoas: String(r[7] || '').split('\n').filter(Boolean).map(x => { const i = x.lastIndexOf(' - '); return i > 0 ? { nome: x.slice(0, i), mat: x.slice(i + 3) } : { nome: x, mat: '' }; }) }));
   return out;
 }
@@ -419,13 +429,15 @@ function lancarDia_(p, s) {
   if (its.map(x => x.id).sort().join(',') !== (p.ids || []).slice().sort().join(',')) return { ok: false, erro: 'o servidor ainda não tem todas as equipes deste dia: tente de novo em instantes' };
   const semOrdem = its.findIndex(x => !x.ordens.length);
   if (semOrdem >= 0) return { ok: false, erro: 'a equipe ' + (semOrdem + 1) + ' está sem ordem: edite e complete antes de lançar' };
+  const semHora = its.findIndex(x => x.ordens.some(o => !o.ini || !o.fim));
+  if (semHora >= 0) return { ok: false, erro: 'a equipe ' + (semHora + 1) + ' tem ordem sem horário: edite e complete antes de lançar' };
 
   const [y, m, d] = dia.split('-').map(Number), br = dia.split('-').reverse().join('/');
   const sem = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'][new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
   const envio = lancamentosDia_(dia, s).length + 1, n = its.length;
   const hora = iso => { const t = new Date(iso); return isNaN(t) ? '' : Utilities.formatDate(t, 'America/Sao_Paulo', 'HH:mm'); };
   const assunto = 'APONTAMENTO INTERNO | ' + br + ' | ' + n + (n > 1 ? ' equipes' : ' equipe') + ' | ' + s.usuario + (envio > 1 ? ' | REENVIO ' + envio : '');
-  const cab = ['Equipe', 'CT', 'Ordem', 'Período', 'Pessoas', 'Observação', 'Clima', 'Condição de trabalho'];
+  const cab = ['Equipe', 'CT', 'Ordem', 'Período', 'Início', 'Fim', 'Horas', 'Pessoas', 'Observação', 'Clima', 'Condição de trabalho'];
   const nOrd = its.reduce((a, x) => a + x.ordens.length, 0);
   const td = 'padding:6px 10px;border:1px solid #D6DCE6;font:13px Arial,sans-serif;color:#1C2230;vertical-align:top', tdn = td + ';white-space:nowrap';
   const html = '<div style="font:14px Arial,sans-serif;color:#1C2230">'
@@ -434,11 +446,11 @@ function lancarDia_(p, s) {
     + (envio > 1 ? ' · <b style="color:#a8231b">reenvio ' + envio + ' (substitui o anterior)</b>' : '') + '</p>'
     + '<table style="border-collapse:collapse"><tr>' + cab.map(c => '<th style="' + td + ';background:#0032A0;color:#fff;text-align:left">' + h_(c) + '</th>').join('') + '</tr>'
     + its.map((x, i) => x.ordens.map(o => '<tr' + (i % 2 ? ' style="background:#F6F8FB"' : '') + '><td style="' + tdn + '">Equipe ' + (i + 1) + '</td><td style="' + tdn + '">' + h_(o.ct)
-      + '</td><td style="' + tdn + ';font-family:Consolas,monospace">' + h_(o.ordem) + '</td><td style="' + tdn + '">' + h_(o.periodo) + '</td><td style="' + tdn + '">' + o.pessoas.map(p => h_(rotuloPessoa_(p))).join('<br>')
+      + '</td><td style="' + tdn + ';font-family:Consolas,monospace">' + h_(o.ordem) + '</td><td style="' + tdn + '">' + h_(o.periodo) + '</td><td style="' + tdn + '">' + h_(o.ini) + '</td><td style="' + tdn + '">' + h_(o.fim) + '</td><td style="' + tdn + '">' + h_(dur_(o)) + '</td><td style="' + tdn + '">' + o.pessoas.map(p => h_(rotuloPessoa_(p))).join('<br>')
       + '</td><td style="' + td + '">' + h_(o.obs || '') + '</td><td style="' + td + '">' + h_(x.clima) + '</td><td style="' + td + '">' + h_(x.cond) + '</td></tr>').join('')).join('')
     + '</table><p style="margin:14px 0 0;font-size:12px;color:#5E6878">Enviado pelo formulário de Apontamento Interno.</p></div>';
   const texto = 'Apontamento Interno · ' + br + ' (' + sem + ')\nApontador: ' + s.usuario + '\n\n'
-    + its.map((x, i) => 'Equipe ' + (i + 1) + ' · clima ' + x.clima + ' · ' + x.cond + '\n' + x.ordens.map(o => '  - ' + o.ordem + ' · ' + o.ct + ' · ' + o.periodo + ' · '
+    + its.map((x, i) => 'Equipe ' + (i + 1) + ' · clima ' + x.clima + ' · ' + x.cond + '\n' + x.ordens.map(o => '  - ' + o.ordem + ' · ' + o.ct + ' · ' + o.periodo + ' ' + o.ini + '–' + o.fim + ' · '
       + o.pessoas.map(rotuloPessoa_).join(', ') + (o.obs ? ' · Obs.: ' + o.obs : '')).join('\n')).join('\n');
   MailApp.sendEmail({ to: DESTINO_CAMPO, subject: assunto, body: texto, htmlBody: html, name: 'Apontamento Interno' });
   const agora = new Date().toISOString();

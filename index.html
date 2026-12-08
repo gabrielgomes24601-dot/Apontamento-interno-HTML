@@ -1701,17 +1701,26 @@ function campo(){
   return C;
 }
 const semMarcas = it => ({id:it.id, dia:it.dia, periodo:it.periodo, clima:it.clima, cond:it.cond, criado:it.criado,
-  ordens:(it.ordens||[]).map(o=>({k:o.k||uid(), ct:o.ct||"", ordem:o.ordem||"", periodo:o.periodo||"", pessoas:(o.pessoas||[]).map(p=>({nome:p.nome, mat:p.mat||""})), obs:o.obs||""}))});
+  ordens:(it.ordens||[]).map(o=>({k:o.k||uid(), ct:o.ct||"", ordem:o.ordem||"", periodo:o.periodo||"", ini:o.ini||"", fim:o.fim||"", pessoas:(o.pessoas||[]).map(p=>({nome:p.nome, mat:p.mat||""})), obs:o.obs||""}))});
 /* ---------- ordens de cada equipe: CT, nº da ordem, período, pessoas (da aba FUNCIONARIOS, filtradas pelo CT) e observação ---------- */
 const CTS = ["CAL","MEC","INS","AUT","ELE"];
 const funcsCT = ct => { const out=[]; Object.entries(CAD.funcionarios||{}).forEach(([k,v])=>{ if(String(k).trim().toUpperCase()===ct) (v||[]).forEach(f=>out.push(f)); }); return out.sort((a,b)=>a.nome.localeCompare(b.nome,"pt")); };
 const idP = p => p.mat || p.nome;
 const rotP = p => p.mat ? `${p.nome} - ${p.mat}` : p.nome;
-const novaOrdemC = per => ({k:uid(), ct:"", ordem:"", periodo:per||"", pessoas:[], obs:""});
+// janelas de horário de cada período
+const JANELA = {"Manhã":["07:00","12:00"], "Tarde":["12:00","18:00"]};
+const minH = s => { const m=/^(\d{2}):(\d{2})$/.exec(s||""); return m ? (+m[1])*60+(+m[2]) : null; };
+const durH = o => { const a=minH(o.ini), b=minH(o.fim); return a!=null && b!=null && b>a ? b-a : 0; };
+const horTxt = o => o.ini && o.fim ? `${o.ini}–${o.fim}` : "sem horário";
+const novaOrdemC = per => ({k:uid(), ct:"", ordem:"", periodo:per||"", ini:(JANELA[per]||[])[0]||"", fim:(JANELA[per]||[])[1]||"", pessoas:[], obs:""});
+// a ordem tem horário válido dentro da janela do período?
+const horOk = o => { const j=JANELA[o.periodo], a=minH(o.ini), b=minH(o.fim); return !!j && a!=null && b!=null && a<b && a>=minH(j[0]) && b<=minH(j[1]); };
 let cadPedido=false;
 function garantirCad(){ if(cadPedido) return; cadPedido=true; fetchCad(); }
 // a mesma pessoa não pode estar em duas ordens da equipe no mesmo período (os horários bateriam)
-const conflitos = (a, i, p) => a.ordens.map((x,j)=>j!==i && x.periodo && x.periodo===a.ordens[i].periodo && x.pessoas.some(y=>idP(y)===idP(p)) ? j+1 : null).filter(Boolean);
+// a mesma pessoa não pode estar em duas ordens da equipe com horários que se sobrepõem (encostar, 09:30 e 09:30, pode)
+const bate = (x, y) => horOk(x) && horOk(y) && minH(x.ini) < minH(y.fim) && minH(y.ini) < minH(x.fim);
+const conflitos = (a, i, p) => a.ordens.map((x,j)=>j!==i && bate(x, a.ordens[i]) && x.pessoas.some(y=>idP(y)===idP(p)) ? j+1 : null).filter(Boolean);
 function issuesO(a){
   const out=[], os=a.ordens||[];
   if(!os.length) out.push("Adicione pelo menos uma ordem.");
@@ -1719,14 +1728,19 @@ function issuesO(a){
     if(!o.ct) out.push(`${n}: escolha o CT.`);
     if(!/^\d{8}$/.test(o.ordem||"")) out.push(`${n}: o número da ordem precisa ter 8 dígitos.`);
     if(!o.periodo) out.push(`${n}: escolha o período.`);
+    else if(!o.ini || !o.fim) out.push(`${n}: preencha o início e o fim.`);
+    else if(minH(o.ini)>=minH(o.fim)) out.push(`${n}: o fim tem que ser depois do início.`);
+    else if(!horOk(o)) out.push(`${n}: na ${o.periodo.toLowerCase()} o horário vai de ${JANELA[o.periodo][0]} às ${JANELA[o.periodo][1]}.`);
     if(!o.pessoas.length) out.push(`${n}: marque quem trabalhou.`); });
   const ja=new Set();
   os.forEach((o,i)=>o.pessoas.forEach(p=>{ const c=conflitos(a,i,p); if(c.length){ const k=idP(p)+"|"+o.periodo; if(!ja.has(k)){ ja.add(k);
-    out.push(`${p.nome} está em mais de uma ordem no período da ${o.periodo.toLowerCase()} (ordens ${[i+1,...c].sort((x,y)=>x-y).join(" e ")}): os horários batem.`); } } }));
+    const lst=[i,...c.map(x=>x-1)].sort((x,y)=>x-y);
+    out.push(`${p.nome} está em ordens com horários que se sobrepõem (${lst.map(j=>"ordem "+(j+1)+" "+horTxt(os[j])).join(" e ")}): os horários batem.`); } } }));
   return out;
 }
 const resumoOrdens = it => (it.ordens||[]).length
-  ? (it.ordens||[]).map(o=>`<span class="hint"><b class="mono">${esc(o.ordem)}</b> · ${esc(o.ct)} · ${esc(o.periodo)} · ${o.pessoas.length} pessoa${o.pessoas.length===1?"":"s"}${o.obs?" · obs.":""}</span>`).join("")
+  ? (it.ordens||[]).map(o=>`<span class="hint"><b class="mono">${esc(o.ordem)}</b> · ${esc(o.ct)} · ${esc(o.periodo)} <span class="mono">${esc(horTxt(o))}</span> · ${o.pessoas.length} pessoa${o.pessoas.length===1?"":"s"}${o.obs?" · obs.":""}</span>`).join("")
+    + ((it.ordens||[]).some(o=>!o.ini||!o.fim) ? `<span class="chip warn">Ordem sem horário: toque em Editar</span>` : "")
   : `<span class="chip warn">Sem ordem: toque em Editar</span>`;
 
 /* ---------- cópia no servidor: cada salvar/excluir entra numa fila e sobe quando houver internet ---------- */
@@ -1837,7 +1851,7 @@ function renderCampo(){
     const segK=(grp,k,opts,val)=>`<div class="seg" role="group">${opts.map(v=>`<button type="button" data-${grp}="${k}" data-v="${esc(v)}" aria-pressed="${val===v}">${esc(v)}</button>`).join("")}</div>`;
     const blocos=a.ordens.map((o,i)=>{
       const fs=funcsCT(o.ct), marc=new Set(o.pessoas.map(idP)), extra=o.pessoas.filter(p=>!fs.some(f=>idP(f)===idP(p)));
-      const card=(f,on)=>{ const c=on?conflitos(a,i,f):[]; return `<label class="person${on?" on":""}"${c.length?' style="border-color:var(--err);background:var(--err-bg)"':""}><input type="checkbox" data-cpes="${o.k}" value="${esc(idP(f))}" ${on?"checked":""}><span><span class="nm">${esc(f.nome)}</span><br><span class="mt">${esc(f.mat||"sem matrícula")}${c.length?` · <b style="color:var(--err)">também na ordem ${c.join(", ")}</b>`:""}</span></span></label>`; };
+      const card=(f,on)=>{ const c=on?conflitos(a,i,f):[]; return `<label class="person${on?" on":""}"${c.length?' style="border-color:var(--err);background:var(--err-bg)"':""}><input type="checkbox" data-cpes="${o.k}" value="${esc(idP(f))}" ${on?"checked":""}><span><span class="nm">${esc(f.nome)}</span><br><span class="mt">${esc(f.mat||"sem matrícula")}${c.length?` · <b style="color:var(--err)">também na ordem ${c.map(j=>j+" ("+esc(horTxt(a.ordens[j-1]))+")").join(", ")}</b>`:""}</span></span></label>`; };
       const lista = !o.ct ? `<p class="hint">Escolha o CT para aparecerem as pessoas.</p>`
         : !fs.length && !extra.length ? `<div class="empty">Nenhum funcionário do CT <b>${o.ct}</b> no cadastro (aba FUNCIONARIOS da planilha).</div>`
         : `<div class="people">${fs.map(f=>card(f,marc.has(idP(f)))).join("")}${extra.map(f=>card(f,true)).join("")}</div>
@@ -1846,6 +1860,9 @@ function renderCampo(){
         <div class="per"><span class="pl">CT</span>${segK("cct",o.k,CTS,o.ct)}</div>
         <label class="f">Nº da ordem<input data-cord="${o.k}" value="${esc(o.ordem)}" inputmode="numeric" maxlength="8" placeholder="8 dígitos" class="mono" autocomplete="off"></label>
         <div class="per"><span class="pl">Período</span>${segK("cpo",o.k,PERIODOS_C,o.periodo)}</div>
+        ${o.periodo ? `<div class="grid" style="grid-template-columns:1fr 1fr"><label class="f">Início<input type="time" step="60" data-cini="${o.k}" value="${esc(o.ini)}" min="${JANELA[o.periodo][0]}" max="${JANELA[o.periodo][1]}"></label>
+          <label class="f">Fim<input type="time" step="60" data-cfim="${o.k}" value="${esc(o.fim)}" min="${JANELA[o.periodo][0]}" max="${JANELA[o.periodo][1]}"></label></div>
+          <span class="hint">${o.periodo}: das ${JANELA[o.periodo][0]} às ${JANELA[o.periodo][1]}${durH(o)?` · <b>${durTxt(durH(o))}</b>`:""}</span>` : ""}
         <div class="per"><span class="pl">Equipe${o.ct?" · "+o.ct:""}</span>${lista}</div>
         <label class="f">Observação (opcional)<textarea data-cobs="${o.k}" rows="2" placeholder="Ex.: aguardando peça do almoxarifado">${esc(o.obs)}</textarea></label></section>`; }).join("");
     $("pBody").innerHTML = cancelBox + `<p class="hint" style="margin:0"><b>${edit?"Editando":"Nova"} · Equipe ${num}</b> · ${fmtD(a.dia)}</p>` + blocos
@@ -1857,7 +1874,7 @@ function renderCampo(){
   $("pBody").innerHTML = cancelBox + `<section class="card"><h2>Revise a equipe</h2>
       <div class="pvgrid"><div><span class="hint">Data</span><b>${fmtD(a.dia)}</b></div><div><span class="hint">Equipe</span><b>Equipe ${num}</b></div>
       <div><span class="hint">Período</span><b>${esc(a.periodo)}</b></div><div><span class="hint">Clima</span><b>${esc(a.clima)}</b></div><div><span class="hint">Condição de trabalho</span><b>${esc(a.cond)}</b></div></div>
-      ${a.ordens.map((o,i)=>`<div class="pvord"><b>Ordem ${i+1} · <span class="mono">${esc(o.ordem)}</span></b> <span class="chip info">${esc(o.ct)}</span> <span class="chip info">${esc(o.periodo)}</span><br>
+      ${a.ordens.map((o,i)=>`<div class="pvord"><b>Ordem ${i+1} · <span class="mono">${esc(o.ordem)}</span></b> <span class="chip info">${esc(o.ct)}</span> <span class="chip info">${esc(o.periodo)} ${esc(horTxt(o))}</span><br>
         <span class="hint">${o.pessoas.map(p=>esc(rotP(p))).join("<br>")}</span>${o.obs?`<br><span class="hint">Obs.: ${esc(o.obs)}</span>`:""}</div>`).join("")}</section>
     <section class="card"><p class="hint" style="margin:0">Ao salvar, a equipe entra no painel do dia ${fmtD(a.dia)}.</p>
       <div class="row"><button class="btn small ghost danger" data-c-cancelar>${edit?"Descartar alterações":"Descartar equipe"}</button></div></section>`;
@@ -1896,7 +1913,7 @@ document.addEventListener("click", ev=>{
   if(ds.cEdit){ const it=itensDia(C.dia).find(x=>x.id===ds.cEdit); if(it){ C.atual=semMarcas(it); C.passo="periodo"; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); } return; }
   if(ds.cDel){ if(confRm!=="c:"+ds.cDel){ confRm="c:"+ds.cDel; renderCampo(); return; } C.dias[C.dia].itens=itensDia(C.dia).filter(x=>x.id!==ds.cDel); confRm=null; filaC({op:"excluir", id:ds.cDel}); if((C.lanc||{})[C.dia]) (C.lancMudou ||= {})[C.dia]=true; renderCampo(); toast("Equipe excluída."); return; }
   if(ds.cper || ds.ccl || ds.ccn){ a[ds.cper?"periodo":ds.ccl?"clima":"cond"]=ds.v; save(); renderCampo(); return; }
-  if(ds.cct || ds.cpo){ const o=a.ordens.find(x=>x.k===(ds.cct||ds.cpo)); if(o){ if(ds.cct){ if(o.ct!==ds.v) o.pessoas=[]; o.ct=ds.v; } else o.periodo=ds.v; save(); renderCampo(); } return; }
+  if(ds.cct || ds.cpo){ const o=a.ordens.find(x=>x.k===(ds.cct||ds.cpo)); if(o){ if(ds.cct){ if(o.ct!==ds.v) o.pessoas=[]; o.ct=ds.v; } else { o.periodo=ds.v; if(!horOk(o)){ [o.ini,o.fim]=JANELA[ds.v]; } } save(); renderCampo(); } return; }
   if(ds.ctodos){ const o=a.ordens.find(x=>x.k===ds.ctodos), fs=funcsCT(o.ct), todos=fs.length && fs.every(f=>o.pessoas.some(p=>idP(p)===idP(f)));
     o.pessoas = todos ? [] : fs.map(f=>({nome:f.nome, mat:f.mat||""})); save(); renderCampo(); return; }
   if(ds.crmord){ if(confRm!=="o:"+ds.crmord){ confRm="o:"+ds.crmord; renderCampo(); return; } a.ordens=a.ordens.filter(x=>x.k!==ds.crmord); confRm=null; save(); renderCampo(); toast("Ordem removida."); return; }
@@ -1914,12 +1931,15 @@ document.addEventListener("click", ev=>{
     return; }
   if(t.hasAttribute("data-c-lancar-ok")){ lancarDia(); return; }
   if(t.id==="bMail"){ if(lancando) return; if(!itensDia(C.dia).length){ toast("Nenhuma equipe neste dia para lançar."); return; }
-    const so=itensDia(C.dia).findIndex(x=>!(x.ordens||[]).length); if(so>=0){ toast(`A equipe ${so+1} está sem ordem: toque em Editar e complete antes de lançar.`); return; } confRm="c:lancar"; renderCampo(); window.scrollTo({top:0,behavior:"smooth"}); return; }
+    const so=itensDia(C.dia).findIndex(x=>!(x.ordens||[]).length); if(so>=0){ toast(`A equipe ${so+1} está sem ordem: toque em Editar e complete antes de lançar.`); return; }
+    const sh=itensDia(C.dia).findIndex(x=>(x.ordens||[]).some(o=>!o.ini||!o.fim)); if(sh>=0){ toast(`A equipe ${sh+1} tem ordem sem horário: toque em Editar e complete antes de lançar.`); return; } confRm="c:lancar"; renderCampo(); window.scrollTo({top:0,behavior:"smooth"}); return; }
 });
 // marcar pessoas, nº da ordem e observação (sem redesenhar enquanto digita)
 document.addEventListener("change", ev=>{ const t=ev.target; if(!modoCampo() || !t.dataset || !t.dataset.cpes) return; const a=campo().atual; if(!a) return;
   const o=a.ordens.find(x=>x.k===t.dataset.cpes); if(!o) return; const f=funcsCT(o.ct).find(x=>idP(x)===t.value) || o.pessoas.find(x=>idP(x)===t.value);
   o.pessoas=o.pessoas.filter(x=>idP(x)!==t.value); if(t.checked && f) o.pessoas.push({nome:f.nome, mat:f.mat||""}); save(); renderCampo(); });
+document.addEventListener("change", ev=>{ const t=ev.target; if(!modoCampo() || !t.dataset || !(t.dataset.cini || t.dataset.cfim)) return; const a=campo().atual; if(!a) return;
+  const o=a.ordens.find(x=>x.k===(t.dataset.cini||t.dataset.cfim)); if(!o) return; o[t.dataset.cini?"ini":"fim"]=t.value; save(); renderCampo(); });
 document.addEventListener("input", ev=>{ const t=ev.target; if(!modoCampo() || !t.dataset) return; const a=campo().atual; if(!a) return;
   if(t.dataset.cord){ const v=t.value.replace(/\D/g,"").slice(0,8); if(v!==t.value) t.value=v; const o=a.ordens.find(x=>x.k===t.dataset.cord); if(o){ o.ordem=v; save(); } }
   else if(t.dataset.cobs){ const o=a.ordens.find(x=>x.k===t.dataset.cobs); if(o){ o.obs=t.value; save(); } } });

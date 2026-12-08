@@ -241,6 +241,7 @@ textarea{resize:vertical;min-height:64px}
       </section>
       <section class="card" id="admFuncCard" hidden>
         <h2><span>Funcionários <span id="admSave"></span><span id="admEmpNome" hidden></span></span><span class="mono" id="admFCnt"></span></h2>
+        <label class="f">CT (aba FUNCIONARIOS da planilha)<select id="admCT"></select></label>
         <div class="grid">
           <label class="f">Nome completo<input id="admFNome" placeholder="Nome e sobrenome" autocapitalize="words" autocomplete="off"></label>
           <label class="f">Matrícula (opcional)<input id="admFMat" class="mono" placeholder="Ex.: TR000000" autocapitalize="characters" autocomplete="off"></label>
@@ -456,7 +457,7 @@ async function fetchCad(){
   try{
     const r = await fetch(`${ENVIO_URL}?acao=cadastro&chave=${encodeURIComponent(ENVIO_CHAVE)}&token=${encodeURIComponent(tok())}`);
     const j = await r.json();
-    if(j.ok && j.empresas && j.empresas.length){ CAD={empresas:j.empresas, funcionarios:j.funcionarios||{}}; cacheCad(); cadOrigem="atualizado agora"; if(tab!=="admin") render(); }
+    if(j.ok && ((j.empresas||[]).length || Object.keys(j.funcionarios||{}).length)){ CAD={empresas:(j.empresas||[]).length?j.empresas:cadFromBase().empresas, funcionarios:j.funcionarios||{}}; cacheCad(); cadOrigem="atualizado agora"; if(tab!=="admin") render(); }
   }catch(e){ cadOrigem = cadOrigem==="padrão" ? "sem internet · usando a lista padrão" : "sem internet · lista "+cadOrigem; if(!S.empresa && tab!=="admin") renderPick(); }
 }
 function funcs(){ return [...(CAD.funcionarios[S.empresa]||[])].sort((a,b)=>a.nome.localeCompare(b.nome,"pt")); }
@@ -569,7 +570,7 @@ async function admLogin(){
 }
 async function fetchCadFresh(){
   try{ const r=await fetch(`${ENVIO_URL}?acao=cadastro&chave=${encodeURIComponent(ENVIO_CHAVE)}&token=${encodeURIComponent(tok())}`); const j=await r.json();
-    if(j.ok && j.empresas && j.empresas.length){ CAD={empresas:j.empresas, funcionarios:j.funcionarios||{}}; cacheCad(); cadOrigem="atualizado agora"; }
+    if(j.ok && ((j.empresas||[]).length || Object.keys(j.funcionarios||{}).length)){ CAD={empresas:(j.empresas||[]).length?j.empresas:cadFromBase().empresas, funcionarios:j.funcionarios||{}}; cacheCad(); cadOrigem="atualizado agora"; }
     else if(j.ok){ ADM.vazio=true; } // servidor ainda sem cadastro: o primeiro "salvar" envia a lista atual
   }catch(e){}
 }
@@ -607,7 +608,8 @@ async function salvarSetores(){
 }
 function renderAdmin(){
   const on=ehAnalista(); $("admLogin").hidden=true; $("admPanel").hidden=!on; if(!on){ tab="cad"; render(); return; }
-  ADM.sel=EMPRESA; // um cadastro só: os funcionários do apontamento interno
+  if(!CTS.includes(ADM.sel)) ADM.sel=CTS[0]; // funcionários organizados por CT (coluna CT da aba FUNCIONARIOS)
+  $("admCT").innerHTML=CTS.map(c=>`<option ${c===ADM.sel?"selected":""}>${c}</option>`).join("");
   const re=$("relEmp"), atual=re.value; re.innerHTML=CAD.empresas.map(e=>`<option ${e.nome===atual?"selected":""}>${esc(e.nome)}</option>`).join("");
   if(!$("relDe").value){ const [a,b]=periodoPadrao(); $("relDe").value=a; $("relAte").value=b; }
   if(!ADM.setores){ ADM.setores={}; ADM.emailsEmp={}; carregarSetores(); } else { renderSetores(); renderEmailsEmp(); }
@@ -615,9 +617,9 @@ function renderAdmin(){
     <td><b>${esc(e.nome)}</b><div class="row" style="margin-top:8px"><button class="btn small" data-adm-sel="${esc(e.nome)}">Funcionários</button>
     <button class="btn small ghost danger" data-adm-rme="${esc(e.nome)}">${ADM.conf==="e:"+e.nome?"Confirmar remoção":"Remover"}</button></div></td>
     <td class="mono" style="user-select:all">#${esc(e.slug)}</td><td class="mono">${(CAD.funcionarios[e.nome]||[]).length}</td></tr>`).join("");
-  const sel = ADM.sel && CAD.empresas.some(e=>e.nome===ADM.sel) ? ADM.sel : null;
+  const sel = ADM.sel;
   $("admFuncCard").hidden = !sel; if(!sel) return;
-  const fs=[...(CAD.funcionarios[sel]||[])].sort((a,b)=>a.nome.localeCompare(b.nome,"pt"));
+  CAD.funcionarios[sel] ||= []; const fs=[...CAD.funcionarios[sel]].sort((a,b)=>a.nome.localeCompare(b.nome,"pt"));
   $("admEmpNome").textContent=sel; $("admFCnt").textContent=fs.length;
   $("tAdmF").innerHTML = `<tr><th>Nome completo</th><th>Matrícula</th><th></th></tr>` + fs.map(f=>`<tr><td>${esc(f.nome)}</td>
     <td><input class="mono" data-adm-mat="${esc(f.nome)}" value="${esc(f.mat||"")}" placeholder="—" style="min-height:34px;padding:4px 8px;max-width:140px" aria-label="Matrícula de ${esc(f.nome)}"></td>
@@ -651,7 +653,7 @@ document.addEventListener("click", ev=>{
   if(t.dataset.admRmf){ const n=t.dataset.admRmf; if(ADM.conf!=="f:"+n){ ADM.conf="f:"+n; renderAdmin(); return; }
     CAD.funcionarios[ADM.sel]=(CAD.funcionarios[ADM.sel]||[]).filter(f=>f.nome!==n); ADM.conf=null; renderAdmin(); admSave(n+" removido."); return; }
   switch(t.id){
-    case "bAdmin": if(ehAnalista()){ tab="admin"; render(); window.scrollTo({top:0}); } break;
+    case "bAdmin": if(ehAnalista()){ tab="admin"; render(); window.scrollTo({top:0}); fetchCadFresh().then(()=>{ if(tab==="admin") renderAdmin(); }); } break;
     case "bAdmBack": tab="cad"; render(); break;
     case "bRel": baixarPeriodo(); break;
     case "bAdmOut": ADM.setores=null; ADM.emailsEmp=null; tab="apont"; render(); fetchCad(); break;
@@ -673,6 +675,7 @@ document.addEventListener("change", ev=>{
     t.value=v.join(", "); (ADM.setores ||= {})[t.dataset.admSetor]=t.value; salvarSetores(); return; }
   if(t.dataset && t.dataset.admMat!==undefined){ const f=(CAD.funcionarios[ADM.sel]||[]).find(x=>x.nome===t.dataset.admMat); if(f){ f.mat=t.value.trim().toUpperCase(); t.value=f.mat; admSave("Matrícula de "+f.nome+" salva."); } }
 });
+document.addEventListener("change", ev=>{ if(ev.target.id==="admCT"){ ADM.sel=ev.target.value; ADM.conf=null; renderAdmin(); } });
 document.addEventListener("keydown", ev=>{ if(ev.key!=="Enter") return; const id=ev.target.id;
   if(id==="lgUser"||id==="lgSenha") entrar(); else if(id==="admSenha") admLogin(); else if(id==="admNovaEmp") admAddEmp(); else if(id==="admFNome"||id==="admFMat") admAddF(); });
 
@@ -1697,7 +1700,35 @@ function campo(){
   if(!C.v2){ C.v2=true; Object.values(C.dias).forEach(x=>(x.itens||[]).forEach(it=>{ if(!it.sinc && !C.pend.some(o=>o.id===it.id)) C.pend.push({op:"salvar", id:it.id, item:semMarcas(it)}); })); }
   return C;
 }
-const semMarcas = it => ({id:it.id, dia:it.dia, periodo:it.periodo, clima:it.clima, cond:it.cond, criado:it.criado});
+const semMarcas = it => ({id:it.id, dia:it.dia, periodo:it.periodo, clima:it.clima, cond:it.cond, criado:it.criado,
+  ordens:(it.ordens||[]).map(o=>({k:o.k||uid(), ct:o.ct||"", ordem:o.ordem||"", periodo:o.periodo||"", pessoas:(o.pessoas||[]).map(p=>({nome:p.nome, mat:p.mat||""})), obs:o.obs||""}))});
+/* ---------- ordens de cada equipe: CT, nº da ordem, período, pessoas (da aba FUNCIONARIOS, filtradas pelo CT) e observação ---------- */
+const CTS = ["CAL","MEC","INS","AUT","ELE"];
+const funcsCT = ct => { const out=[]; Object.entries(CAD.funcionarios||{}).forEach(([k,v])=>{ if(String(k).trim().toUpperCase()===ct) (v||[]).forEach(f=>out.push(f)); }); return out.sort((a,b)=>a.nome.localeCompare(b.nome,"pt")); };
+const idP = p => p.mat || p.nome;
+const rotP = p => p.mat ? `${p.nome} - ${p.mat}` : p.nome;
+const novaOrdemC = per => ({k:uid(), ct:"", ordem:"", periodo:per||"", pessoas:[], obs:""});
+let cadPedido=false;
+function garantirCad(){ if(cadPedido) return; cadPedido=true; fetchCad(); }
+// a mesma pessoa não pode estar em duas ordens da equipe no mesmo período (os horários bateriam)
+const conflitos = (a, i, p) => a.ordens.map((x,j)=>j!==i && x.periodo && x.periodo===a.ordens[i].periodo && x.pessoas.some(y=>idP(y)===idP(p)) ? j+1 : null).filter(Boolean);
+function issuesO(a){
+  const out=[], os=a.ordens||[];
+  if(!os.length) out.push("Adicione pelo menos uma ordem.");
+  os.forEach((o,i)=>{ const n=`Ordem ${i+1}`;
+    if(!o.ct) out.push(`${n}: escolha o CT.`);
+    if(!/^\d{8}$/.test(o.ordem||"")) out.push(`${n}: o número da ordem precisa ter 8 dígitos.`);
+    if(!o.periodo) out.push(`${n}: escolha o período.`);
+    if(!o.pessoas.length) out.push(`${n}: marque quem trabalhou.`); });
+  const ja=new Set();
+  os.forEach((o,i)=>o.pessoas.forEach(p=>{ const c=conflitos(a,i,p); if(c.length){ const k=idP(p)+"|"+o.periodo; if(!ja.has(k)){ ja.add(k);
+    out.push(`${p.nome} está em mais de uma ordem no período da ${o.periodo.toLowerCase()} (ordens ${[i+1,...c].sort((x,y)=>x-y).join(" e ")}): os horários batem.`); } } }));
+  return out;
+}
+const resumoOrdens = it => (it.ordens||[]).length
+  ? (it.ordens||[]).map(o=>`<span class="hint"><b class="mono">${esc(o.ordem)}</b> · ${esc(o.ct)} · ${esc(o.periodo)} · ${o.pessoas.length} pessoa${o.pessoas.length===1?"":"s"}${o.obs?" · obs.":""}</span>`).join("")
+  : `<span class="chip warn">Sem ordem: toque em Editar</span>`;
+
 /* ---------- cópia no servidor: cada salvar/excluir entra numa fila e sobe quando houver internet ---------- */
 function filaC(op){ const C=campo(); op.token=tok(); C.pend=C.pend.filter(x=>x.id!==op.id); C.pend.push(op); save(); syncCampo(); }
 let syncRodando=false;
@@ -1744,7 +1775,7 @@ function protegerAparelho(){ if(pediuPersist) return; pediuPersist=true; try{ na
 const instalado = () => { try{ return matchMedia("(display-mode: standalone)").matches || navigator.standalone===true; }catch(e){ return false; } };
 const situacaoEq = it => { const op=campo().pend.find(x=>x.id===it.id); return op ? (op.erro ? `<span class="chip err">Servidor recusou: ${esc(op.erro)}</span>` : '<span class="chip warn">Aguardando internet</span>') : it.sinc ? '<span class="chip ok">Salvo no servidor</span>' : ''; };
 const itensDia = d => { const D=campo().dias; D[d] ||= {itens:[]}; D[d].itens ||= []; return D[d].itens; };
-const novoItem = dia => ({id:"eq-"+uid(), dia, criado:new Date().toISOString(), periodo:"", clima:"", cond:""});
+const novoItem = dia => ({id:"eq-"+uid(), dia, criado:new Date().toISOString(), periodo:"", clima:"", cond:"", ordens:[]});
 function issuesC(a){
   const out=[];
   if(!a.periodo) out.push("Escolha o período (manhã ou tarde).");
@@ -1757,7 +1788,8 @@ function renderCampo(){
   ["vPick","vCad","vHist","vAdmin"].forEach(x=>$(x).hidden=true); document.querySelector(".tabs").hidden=true;
   $("vApont").hidden=false; $("bar").hidden=false; $("hTitle").textContent="Apontamento Interno"; $("bSairTopo").hidden=false;
   const dTopo=$("cDiaTopo"); dTopo.hidden = p!=="painel"; dTopo.max=todayISO(); dTopo.value=C.dia;
-  $("steps").innerHTML = p==="painel" ? "" : [["periodo","Período e clima"],["revisao","Revisão"]].map(([k,t],i)=>{ const cur=k===p, done=p==="revisao"&&k==="periodo";
+  const ETAPAS=[["periodo","Período e clima"],["ordens","Ordens e equipe"],["revisao","Revisão"]], ip=ETAPAS.findIndex(x=>x[0]===p);
+  $("steps").innerHTML = p==="painel" ? "" : ETAPAS.map(([k,t],i)=>{ const cur=k===p, done=i<ip;
     return `<button type="button" disabled tabindex="-1" class="${cur?"cur":done?"done":""}"><span class="n">${done?"✓":i+1}</span><span class="t">${t}</span></button>`; }).join("");
   const bP=$("bPrev"), bN=$("bNext"), bM=$("bMail");
   const seg=(grp,opts,val)=>`<div class="seg" role="group">${opts.map(v=>`<button type="button" data-${grp}="1" data-v="${esc(v)}" aria-pressed="${val===v}">${esc(v)}</button>`).join("")}</div>`;
@@ -1776,7 +1808,7 @@ function renderCampo(){
         ${instalado() ? "" : `<p class="hint">Para proteger os dados neste aparelho, instale o formulário: menu do navegador → <b>Adicionar à tela inicial</b>.</p>`}</section>
       <section class="card"><h2>Equipes do dia <span class="mono">${n}</span></h2>
       ${n ? its.map((it,i)=>`<div class="ordr"><div class="oh"><b style="font-family:var(--f-display)">Equipe ${i+1}</b><span><span class="chip info">${esc(it.periodo)}</span> <span class="hint mono">${hhmm(it.criado)}</span></span></div>
-        <span class="hint">Clima: <b>${esc(it.clima)}</b> · Condição: <b>${esc(it.cond)}</b></span><span>${situacaoEq(it)}</span>
+        <span class="hint">Clima: <b>${esc(it.clima)}</b> · Condição: <b>${esc(it.cond)}</b></span>${resumoOrdens(it)}<span>${situacaoEq(it)}</span>
         <div class="row"><button class="btn small" data-c-edit="${it.id}">Editar</button><button class="btn small ghost danger" data-c-del="${it.id}">${confRm==="c:"+it.id?"Confirmar exclusão":"Excluir"}</button></div></div>`).join("")
         : `<div class="empty">Nenhuma equipe lançada neste dia ainda.</div>`}
       </section>
@@ -1795,15 +1827,41 @@ function renderCampo(){
       <section class="card"><h2>Condições climáticas</h2>
         <div class="per"><span class="hint">Clima</span>${seg("ccl",CLIMAS,a.clima)}<span class="hint">Condição de trabalho</span>${seg("ccn",CONDS,a.cond)}</div></section>
       ${C.mostrarErros && e.length ? `<section class="card"><h2>Falta para continuar</h2><div class="issues">${e.map(m=>`<div class="issue err">${esc(m)}</div>`).join("")}</div></section>` : ""}`;
-    bP.style.visibility=""; bP.textContent="Cancelar"; bN.hidden=false; bN.textContent="Próximo"; bM.hidden=true; $("sum").innerHTML="<span>Etapa 1 de 2</span>";
+    bP.style.visibility=""; bP.textContent="Cancelar"; bN.hidden=false; bN.textContent="Próximo"; bM.hidden=true; $("sum").innerHTML="<span>Etapa 1 de 3</span>";
+    return;
+  }
+  if(p==="ordens"){
+    garantirCad();
+    if(!a.ordens.length) a.ordens.push(novaOrdemC(a.periodo));
+    const e=issuesO(a);
+    const segK=(grp,k,opts,val)=>`<div class="seg" role="group">${opts.map(v=>`<button type="button" data-${grp}="${k}" data-v="${esc(v)}" aria-pressed="${val===v}">${esc(v)}</button>`).join("")}</div>`;
+    const blocos=a.ordens.map((o,i)=>{
+      const fs=funcsCT(o.ct), marc=new Set(o.pessoas.map(idP)), extra=o.pessoas.filter(p=>!fs.some(f=>idP(f)===idP(p)));
+      const card=(f,on)=>{ const c=on?conflitos(a,i,f):[]; return `<label class="person${on?" on":""}"${c.length?' style="border-color:var(--err);background:var(--err-bg)"':""}><input type="checkbox" data-cpes="${o.k}" value="${esc(idP(f))}" ${on?"checked":""}><span><span class="nm">${esc(f.nome)}</span><br><span class="mt">${esc(f.mat||"sem matrícula")}${c.length?` · <b style="color:var(--err)">também na ordem ${c.join(", ")}</b>`:""}</span></span></label>`; };
+      const lista = !o.ct ? `<p class="hint">Escolha o CT para aparecerem as pessoas.</p>`
+        : !fs.length && !extra.length ? `<div class="empty">Nenhum funcionário do CT <b>${o.ct}</b> no cadastro (aba FUNCIONARIOS da planilha).</div>`
+        : `<div class="people">${fs.map(f=>card(f,marc.has(idP(f)))).join("")}${extra.map(f=>card(f,true)).join("")}</div>
+          <div class="row"><button type="button" class="btn small ghost" data-ctodos="${o.k}">${fs.length && fs.every(f=>marc.has(idP(f)))?"Desmarcar todos":"Marcar todos"}</button><span class="hint">${o.pessoas.length} marcada${o.pessoas.length===1?"":"s"}</span></div>`;
+      return `<section class="card" data-ordem="${o.k}"><h2><span>Ordem ${i+1}</span>${a.ordens.length>1?`<button type="button" class="btn small ghost danger" data-crmord="${o.k}">${confRm==="o:"+o.k?"Confirmar remoção":"Remover ordem"}</button>`:""}</h2>
+        <div class="per"><span class="pl">CT</span>${segK("cct",o.k,CTS,o.ct)}</div>
+        <label class="f">Nº da ordem<input data-cord="${o.k}" value="${esc(o.ordem)}" inputmode="numeric" maxlength="8" placeholder="8 dígitos" class="mono" autocomplete="off"></label>
+        <div class="per"><span class="pl">Período</span>${segK("cpo",o.k,PERIODOS_C,o.periodo)}</div>
+        <div class="per"><span class="pl">Equipe${o.ct?" · "+o.ct:""}</span>${lista}</div>
+        <label class="f">Observação (opcional)<textarea data-cobs="${o.k}" rows="2" placeholder="Ex.: aguardando peça do almoxarifado">${esc(o.obs)}</textarea></label></section>`; }).join("");
+    $("pBody").innerHTML = cancelBox + `<p class="hint" style="margin:0"><b>${edit?"Editando":"Nova"} · Equipe ${num}</b> · ${fmtD(a.dia)}</p>` + blocos
+      + `<button type="button" class="btn" id="cAddOrd" style="min-height:52px;border-style:dashed"><span aria-hidden="true" style="font-size:1.4rem;line-height:1">+</span> Adicionar outra ordem</button>`
+      + (C.mostrarErros && e.length ? `<section class="card"><h2>Falta para continuar</h2><div class="issues">${e.map(m=>`<div class="issue err">${esc(m)}</div>`).join("")}</div></section>` : "");
+    bP.style.visibility=""; bP.textContent="Voltar"; bN.hidden=false; bN.textContent="Próximo"; bM.hidden=true; $("sum").innerHTML="<span>Etapa 2 de 3</span>";
     return;
   }
   $("pBody").innerHTML = cancelBox + `<section class="card"><h2>Revise a equipe</h2>
       <div class="pvgrid"><div><span class="hint">Data</span><b>${fmtD(a.dia)}</b></div><div><span class="hint">Equipe</span><b>Equipe ${num}</b></div>
-      <div><span class="hint">Período</span><b>${esc(a.periodo)}</b></div><div><span class="hint">Clima</span><b>${esc(a.clima)}</b></div><div><span class="hint">Condição de trabalho</span><b>${esc(a.cond)}</b></div></div></section>
+      <div><span class="hint">Período</span><b>${esc(a.periodo)}</b></div><div><span class="hint">Clima</span><b>${esc(a.clima)}</b></div><div><span class="hint">Condição de trabalho</span><b>${esc(a.cond)}</b></div></div>
+      ${a.ordens.map((o,i)=>`<div class="pvord"><b>Ordem ${i+1} · <span class="mono">${esc(o.ordem)}</span></b> <span class="chip info">${esc(o.ct)}</span> <span class="chip info">${esc(o.periodo)}</span><br>
+        <span class="hint">${o.pessoas.map(p=>esc(rotP(p))).join("<br>")}</span>${o.obs?`<br><span class="hint">Obs.: ${esc(o.obs)}</span>`:""}</div>`).join("")}</section>
     <section class="card"><p class="hint" style="margin:0">Ao salvar, a equipe entra no painel do dia ${fmtD(a.dia)}.</p>
       <div class="row"><button class="btn small ghost danger" data-c-cancelar>${edit?"Descartar alterações":"Descartar equipe"}</button></div></section>`;
-  bP.style.visibility=""; bP.textContent="Voltar"; bN.hidden=false; bN.textContent="Salvar equipe"; bM.hidden=true; $("sum").innerHTML="<span>Etapa 2 de 2</span>";
+  bP.style.visibility=""; bP.textContent="Voltar"; bN.hidden=false; bN.textContent="Salvar equipe"; bM.hidden=true; $("sum").innerHTML="<span>Etapa 3 de 3</span>";
 }
 function salvarItemC(){
   const C=campo(), a=C.atual, its=itensDia(a.dia), i=its.findIndex(x=>x.id===a.id);
@@ -1838,18 +1896,33 @@ document.addEventListener("click", ev=>{
   if(ds.cEdit){ const it=itensDia(C.dia).find(x=>x.id===ds.cEdit); if(it){ C.atual=semMarcas(it); C.passo="periodo"; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); } return; }
   if(ds.cDel){ if(confRm!=="c:"+ds.cDel){ confRm="c:"+ds.cDel; renderCampo(); return; } C.dias[C.dia].itens=itensDia(C.dia).filter(x=>x.id!==ds.cDel); confRm=null; filaC({op:"excluir", id:ds.cDel}); if((C.lanc||{})[C.dia]) (C.lancMudou ||= {})[C.dia]=true; renderCampo(); toast("Equipe excluída."); return; }
   if(ds.cper || ds.ccl || ds.ccn){ a[ds.cper?"periodo":ds.ccl?"clima":"cond"]=ds.v; save(); renderCampo(); return; }
+  if(ds.cct || ds.cpo){ const o=a.ordens.find(x=>x.k===(ds.cct||ds.cpo)); if(o){ if(ds.cct){ if(o.ct!==ds.v) o.pessoas=[]; o.ct=ds.v; } else o.periodo=ds.v; save(); renderCampo(); } return; }
+  if(ds.ctodos){ const o=a.ordens.find(x=>x.k===ds.ctodos), fs=funcsCT(o.ct), todos=fs.length && fs.every(f=>o.pessoas.some(p=>idP(p)===idP(f)));
+    o.pessoas = todos ? [] : fs.map(f=>({nome:f.nome, mat:f.mat||""})); save(); renderCampo(); return; }
+  if(ds.crmord){ if(confRm!=="o:"+ds.crmord){ confRm="o:"+ds.crmord; renderCampo(); return; } a.ordens=a.ordens.filter(x=>x.k!==ds.crmord); confRm=null; save(); renderCampo(); toast("Ordem removida."); return; }
+  if(t.id==="cAddOrd"){ const o=novaOrdemC(a.periodo); a.ordens.push(o); save(); renderCampo(); const c=document.querySelector(`[data-ordem="${o.k}"]`); c && c.scrollIntoView({behavior:"smooth",block:"start"}); return; }
   if(t.hasAttribute("data-c-cancelar")){ confRm="c:cancelar"; renderCampo(); window.scrollTo({top:0,behavior:"smooth"}); return; }
   if(t.hasAttribute("data-c-descartar")){ C.atual=null; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); toast("Descartado."); return; }
   if(t.hasAttribute("data-c-continuar")){ confRm=null; renderCampo(); return; }
-  if(t.id==="bPrev"){ if(C.passo==="revisao"){ C.passo="periodo"; save(); renderCampo(); } else { confRm="c:cancelar"; renderCampo(); } window.scrollTo({top:0,behavior:"smooth"}); return; }
+  if(t.id==="bPrev"){ if(C.passo==="revisao"){ C.passo="ordens"; save(); renderCampo(); } else if(C.passo==="ordens"){ C.passo="periodo"; C.mostrarErros=false; save(); renderCampo(); } else { confRm="c:cancelar"; renderCampo(); } window.scrollTo({top:0,behavior:"smooth"}); return; }
   if(t.id==="bNext"){
     if(C.passo==="periodo"){ const e=issuesC(a); if(e.length){ C.mostrarErros=true; renderCampo(); const c=[...document.querySelectorAll("#pBody .issues")].pop(); c && c.scrollIntoView({behavior:"smooth",block:"center"}); toast(e.length===1?e[0]:`Faltam ${e.length} itens para continuar.`); return; }
+      C.passo="ordens"; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); }
+    else if(C.passo==="ordens"){ const e=issuesO(a); if(e.length){ C.mostrarErros=true; renderCampo(); const c=[...document.querySelectorAll("#pBody .issues")].pop(); c && c.scrollIntoView({behavior:"smooth",block:"center"}); toast(e.length===1?e[0]:`Faltam ${e.length} itens para continuar.`); return; }
       C.passo="revisao"; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); }
     else salvarItemC();
     return; }
   if(t.hasAttribute("data-c-lancar-ok")){ lancarDia(); return; }
-  if(t.id==="bMail"){ if(lancando) return; if(!itensDia(C.dia).length){ toast("Nenhuma equipe neste dia para lançar."); return; } confRm="c:lancar"; renderCampo(); window.scrollTo({top:0,behavior:"smooth"}); return; }
+  if(t.id==="bMail"){ if(lancando) return; if(!itensDia(C.dia).length){ toast("Nenhuma equipe neste dia para lançar."); return; }
+    const so=itensDia(C.dia).findIndex(x=>!(x.ordens||[]).length); if(so>=0){ toast(`A equipe ${so+1} está sem ordem: toque em Editar e complete antes de lançar.`); return; } confRm="c:lancar"; renderCampo(); window.scrollTo({top:0,behavior:"smooth"}); return; }
 });
+// marcar pessoas, nº da ordem e observação (sem redesenhar enquanto digita)
+document.addEventListener("change", ev=>{ const t=ev.target; if(!modoCampo() || !t.dataset || !t.dataset.cpes) return; const a=campo().atual; if(!a) return;
+  const o=a.ordens.find(x=>x.k===t.dataset.cpes); if(!o) return; const f=funcsCT(o.ct).find(x=>idP(x)===t.value) || o.pessoas.find(x=>idP(x)===t.value);
+  o.pessoas=o.pessoas.filter(x=>idP(x)!==t.value); if(t.checked && f) o.pessoas.push({nome:f.nome, mat:f.mat||""}); save(); renderCampo(); });
+document.addEventListener("input", ev=>{ const t=ev.target; if(!modoCampo() || !t.dataset) return; const a=campo().atual; if(!a) return;
+  if(t.dataset.cord){ const v=t.value.replace(/\D/g,"").slice(0,8); if(v!==t.value) t.value=v; const o=a.ordens.find(x=>x.k===t.dataset.cord); if(o){ o.ordem=v; save(); } }
+  else if(t.dataset.cobs){ const o=a.ordens.find(x=>x.k===t.dataset.cobs); if(o){ o.obs=t.value; save(); } } });
 document.addEventListener("change", ev=>{ if(!modoCampo() || ev.target.id!=="cDiaTopo") return; const C=campo(), v=ev.target.value;
   if(!v){ ev.target.value=C.dia; return; }
   if(v>todayISO()){ ev.target.value=C.dia; toast("Não dá para lançar um dia futuro."); return; }

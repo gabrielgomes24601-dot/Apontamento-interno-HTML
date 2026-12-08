@@ -8,13 +8,19 @@
  *  - Guarda o cadastro central de empresas e funcionários (só o administrador altera, com a senha mestre).
  *  - Não envia duas vezes o mesmo envio (o formulário pode tentar de novo quando volta a internet).
  *
- * IMPORTANTE: troque a SENHA_MESTRE abaixo SOMENTE aqui no Apps Script.
- * Não coloque a senha no GitHub (lá o código é público).
+ * IMPORTANTE: troque as senhas em USUARIOS SOMENTE aqui no Apps Script.
+ * Não coloque senha no GitHub (lá o código é público): no repositório fica 'TROQUE_AQUI'.
  */
 
 const DESTINO = 'pcm@linsagro.com.br';       // para onde vão os e-mails (vários: separe por vírgula)
 const CHAVE = 'apont-interno-2026';           // igual à do formulário
-const SENHA_MESTRE = 'TROQUE_AQUI';             // senha da área do administrador (troque antes de implantar)
+// Usuários do formulário. nivel 'analista' acessa a Área do administrador; 'campo' só faz apontamento.
+// Usuário com senha 'TROQUE_AQUI' não consegue entrar. Trocar a senha derruba as sessões abertas daquele usuário.
+const USUARIOS = {
+  'GS56311': { senha: 'TROQUE_AQUI', nivel: 'analista' },
+  'teste':   { senha: 'TROQUE_AQUI', nivel: 'campo' },
+};
+const SESSAO_DIAS = 30;                          // depois disso o aparelho pede login de novo
 const PASTA = 'Apontamento Interno';               // pasta no seu Google Drive
 
 // E-mails a mais SÓ para uma empresa (vão em cópia, além do DESTINO).
@@ -25,7 +31,7 @@ const EMAILS_EXTRAS = {
 };
 
 const ABAS = {
-  REGISTRO: ['RECEBIDO EM', 'ID ENVIO', 'EMPRESA', 'DATA', 'ENVIO Nº', 'SITUAÇÃO', 'MOTIVO DO REENVIO', 'ENCARREGADO', 'PESSOAS', 'ARQUIVO', 'ANEXOS'],
+  REGISTRO: ['RECEBIDO EM', 'ID ENVIO', 'EMPRESA', 'DATA', 'ENVIO Nº', 'SITUAÇÃO', 'MOTIVO DO REENVIO', 'ENCARREGADO', 'PESSOAS', 'ARQUIVO', 'ANEXOS', 'USUÁRIO'],
   BASE: ['ID ENVIO', 'RECEBIDO EM', 'ENVIO Nº', 'SITUAÇÃO', 'EMPRESA', 'DATA', 'MATRÍCULA', 'COLABORADOR', 'ENTRADA', 'SAÍDA ALMOÇO',
          'VOLTA ALMOÇO', 'SAÍDA', 'TOTAL', 'ORDEM', 'ÁREA', 'SUB-ÁREA', 'DESCRIÇÃO SERVIÇOS', 'STATUS DA ORDEM', 'OBSERVAÇÃO',
          'ENCARREGADO', 'MOTIVO DO REENVIO', 'EQUIPE', 'INÍCIO ESPERA LT', 'FIM ESPERA LT', 'TEMPO ESPERA LT',
@@ -43,6 +49,7 @@ function doGet(e) {
   const acao = e && e.parameter && e.parameter.acao;
   if (acao === 'cadastro') {
     if (e.parameter.chave !== CHAVE) return resp({ ok: false, erro: 'chave inválida' });
+    if (!lerToken_(e.parameter.token)) return resp({ ok: false, erro: 'sessão expirada' });
     return resp(Object.assign({ ok: true }, lerCadastro_()));
   }
   return resp({ ok: true, status: 'Apontamento Interno no ar' });
@@ -53,7 +60,12 @@ function doPost(e) {
   try { p = JSON.parse(e.postData.contents); } catch (err) { return resp({ ok: false, erro: 'pedido inválido' }); }
   if (p.chave !== CHAVE) return resp({ ok: false, erro: 'chave inválida' });
 
-  if (p.acao === 'login') return resp(senhaOk_(p.senha) ? { ok: true } : { ok: false, erro: 'senha incorreta' });
+  if (p.acao === 'entrar') return resp(entrar_(p.usuario, p.senha));
+
+  // daqui para baixo tudo exige sessão (login feito no formulário)
+  const s = lerToken_(p.token);
+  if (!s) return resp({ ok: false, erro: 'sessão expirada' });
+  const soAnalista = () => resp({ ok: false, erro: 'só o analista pode fazer isso' });
 
   // rascunho do dia: para continuar o preenchimento em outro aparelho (sem as fotos)
   if (p.acao === 'rascunho') return comTrava_(() => salvarRascunho_(p));
@@ -61,33 +73,33 @@ function doPost(e) {
   if (p.acao === 'apagarRascunho') return comTrava_(() => { apagarRascunho_(p.empresa, p.data); return { ok: true }; });
 
   if (p.acao === 'setores') {
-    if (!senhaOk_(p.senha)) return resp({ ok: false, erro: 'senha incorreta' });
+    if (s.nivel !== 'analista') return soAnalista();
     return resp({ ok: true, setores: lerSetores_(), empresas: lerMapa_('EMAILS_EMPRESAS') });
   }
   if (p.acao === 'salvarSetores') {
-    if (!senhaOk_(p.senha)) return resp({ ok: false, erro: 'senha incorreta' });
+    if (s.nivel !== 'analista') return soAnalista();
     return comTrava_(() => { salvarSetores_(p.setores || {}); return { ok: true }; });
   }
   if (p.acao === 'salvarEmailsEmpresas') {
-    if (!senhaOk_(p.senha)) return resp({ ok: false, erro: 'senha incorreta' });
+    if (s.nivel !== 'analista') return soAnalista();
     return comTrava_(() => { salvarMapa_('EMAILS_EMPRESAS', p.empresas || {}); return { ok: true }; });
   }
   if (p.acao === 'relatorio') {
-    if (!senhaOk_(p.senha)) return resp({ ok: false, erro: 'senha incorreta' });
+    if (s.nivel !== 'analista') return soAnalista();
     return resp({ ok: true, linhas: relatorio_(p.empresa, p.de, p.ate) });
   }
 
   if (p.acao === 'salvarCadastro') {
-    if (!senhaOk_(p.senha)) return resp({ ok: false, erro: 'senha incorreta' });
+    if (s.nivel !== 'analista') return soAnalista();
     return comTrava_(() => { salvarCadastro_(p.cadastro); return { ok: true }; });
   }
 
-  return comTrava_(() => receberEnvio_(p));
+  return comTrava_(() => receberEnvio_(p, s));
 }
 
 /* ---------------- envio do apontamento ---------------- */
 
-function receberEnvio_(p) {
+function receberEnvio_(p, s) {
   if (!p.id || !p.arquivo || !p.nomeArquivo) return { ok: false, erro: 'envio incompleto' };
   const ss = planilha_();
   const reg = ss.getSheetByName('REGISTRO');
@@ -123,7 +135,7 @@ function receberEnvio_(p) {
   const base = ss.getSheetByName('BASE');
   marcarSubstituidos_(base, 5, 6, 4, p.empresa, p.data);
 
-  reg.appendRow([agora, p.id, p.empresa, "'" + p.data, p.envio || 1, 'VÁLIDO', p.motivo || '', p.encarregado || '', p.pessoas || '', arquivo.getUrl(), linksAnexos]);
+  reg.appendRow([agora, p.id, p.empresa, "'" + p.data, p.envio || 1, 'VÁLIDO', p.motivo || '', p.encarregado || '', p.pessoas || '', arquivo.getUrl(), linksAnexos, s.usuario]);
 
   const linhas = (p.linhas || []).map(l => [p.id, agora, p.envio || 1, 'VÁLIDO', p.empresa, "'" + p.data, l.mat ? "'" + l.mat : '', l.nome,
     l.entrada, l.saidaAlm || '', l.voltaAlm || '', l.saida, l.total, l.ordem, l.setor || '', l.solicitante || '', l.desc || '',
@@ -292,7 +304,53 @@ function extrasDe_(empresa) {
   return lista.filter(e => /@/.test(e)).join(',');
 }
 
-function senhaOk_(s) { return SENHA_MESTRE !== 'TROQUE_AQUI' && s === SENHA_MESTRE; }
+/* ---------------- login e sessão ---------------- */
+
+function acharUsuario_(nome) {
+  const alvo = String(nome || '').trim().toLowerCase();
+  const k = Object.keys(USUARIOS).find(x => x.toLowerCase() === alvo);
+  return k ? { usuario: k, senha: String(USUARIOS[k].senha), nivel: USUARIOS[k].nivel } : null;
+}
+
+// 5 erros seguidos no mesmo usuário bloqueiam por 15 minutos (as senhas são curtas)
+function entrar_(usuario, senha) {
+  const cache = CacheService.getScriptCache(), k = 'falhas_' + String(usuario || '').trim().toLowerCase();
+  const falhas = Number(cache.get(k) || 0);
+  if (falhas >= 5) return { ok: false, erro: 'muitas tentativas erradas: espere 15 minutos' };
+  const u = acharUsuario_(usuario);
+  if (!u || u.senha === 'TROQUE_AQUI' || String(senha || '') !== u.senha) {
+    cache.put(k, String(falhas + 1), 900);
+    return { ok: false, erro: 'usuário ou senha incorretos' };
+  }
+  cache.remove(k);
+  const expira = Date.now() + SESSAO_DIAS * 864e5;
+  return { ok: true, usuario: u.usuario, nivel: u.nivel, token: criarToken_(u, expira), expira: expira };
+}
+
+// segredo do servidor, criado sozinho na primeira vez (fica nas propriedades do script, nunca no código)
+function segredo_() {
+  const pr = PropertiesService.getScriptProperties();
+  let x = pr.getProperty('SEGREDO');
+  if (!x) { x = Utilities.getUuid() + Utilities.getUuid(); pr.setProperty('SEGREDO', x); }
+  return x;
+}
+function assinar_(txt) {
+  return Utilities.computeHmacSha256Signature(txt, segredo_()).map(b => ('0' + (b & 255).toString(16)).slice(-2)).join('');
+}
+// sessão = usuário|nível|validade, assinada com o segredo + a senha atual (trocar a senha invalida as sessões)
+function criarToken_(u, expira) {
+  const corpo = Utilities.base64EncodeWebSafe(u.usuario + '|' + u.nivel + '|' + expira);
+  return corpo + '.' + assinar_(corpo + '|' + u.senha);
+}
+function lerToken_(t) {
+  const partes = String(t || '').split('.');
+  if (partes.length !== 2) return null;
+  let dados;
+  try { dados = Utilities.newBlob(Utilities.base64DecodeWebSafe(partes[0])).getDataAsString().split('|'); } catch (e) { return null; }
+  const u = acharUsuario_(dados[0]);
+  if (!u || u.senha === 'TROQUE_AQUI' || u.nivel !== dados[1] || Number(dados[2]) < Date.now()) return null;
+  return assinar_(partes[0] + '|' + u.senha) === partes[1] ? { usuario: u.usuario, nivel: u.nivel } : null;
+}
 
 function comTrava_(fn) {
   const trava = LockService.getScriptLock();
@@ -346,5 +404,5 @@ function testarAutorizacao() {
   const ss = planilha_();
   Logger.log('Planilha: ' + ss.getUrl());
   Logger.log('E-mails restantes hoje: ' + MailApp.getRemainingDailyQuota());
-  if (SENHA_MESTRE === 'TROQUE_AQUI') Logger.log('ATENÇÃO: troque a SENHA_MESTRE no topo do código.');
+  Object.keys(USUARIOS).forEach(k => { if (USUARIOS[k].senha === 'TROQUE_AQUI') Logger.log('ATENÇÃO: troque a senha do usuário ' + k + ' em USUARIOS.'); });
 }

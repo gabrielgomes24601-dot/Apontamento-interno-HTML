@@ -181,10 +181,13 @@ textarea{resize:vertical;min-height:64px}
   <!-- Seleção de empresa (primeiro acesso) -->
   <section class="card" id="vPick" hidden>
     <div class="logoPlate" id="logoPlate" hidden><img id="linsLogo" alt="Lins Agroindustrial" width="280" height="43"></div>
-    <h2>Qual empresa você representa?</h2>
-    <div class="picker" id="pickList"></div>
-    <p class="hint">Sua empresa não está na lista? Fale com a usina para fazer o cadastro.</p>
-    <div class="row" style="justify-content:space-between"><span class="hint" id="cadSync"></span><button class="btn small ghost" id="bAdmin">Área do administrador</button></div>
+    <h2>Entrar</h2>
+    <label class="f">Usuário<input id="lgUser" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+    <label class="f">Senha<input type="password" id="lgSenha" autocomplete="current-password"></label>
+    <button class="btn primary" id="bLogin">Entrar</button>
+    <p class="hint" id="lgErr" style="color:var(--err)"></p>
+    <p class="hint">O primeiro acesso em cada aparelho precisa de internet. Depois, o login fica guardado por 30 dias e o apontamento funciona sem sinal.</p>
+    <span class="hint" id="cadSync" hidden></span>
   </section>
 
   <div class="qbar" id="qBar" hidden><span id="qTxt"></span><button class="btn small" id="bQTry">Tentar agora</button></div>
@@ -200,12 +203,12 @@ textarea{resize:vertical;min-height:64px}
   <!-- CADASTRO -->
   <div id="vCad" class="wrap" hidden>
     <section class="card">
-      <h2>Empresa</h2>
-      <div class="row"><strong id="cEmp"></strong><button class="btn small" id="bSwitch">Trocar empresa</button></div>
+      <h2>Usuário</h2>
+      <div class="row"><strong id="cEmp"></strong><button class="btn small" id="bAdmin" hidden>Área do administrador</button><button class="btn small ghost" id="bSwitch">Sair</button></div>
     </section>
     <section class="card">
       <h2>Funcionários <span class="mono" id="cFCnt"></span></h2>
-      <p class="hint">Para incluir ou tirar alguém da lista, fale com a usina.</p>
+      <p class="hint">Para incluir ou tirar alguém da lista, fale com o analista.</p>
       <div class="tscroll"><table class="list" id="tFunc"></table></div>
     </section>
   </div>
@@ -220,15 +223,15 @@ textarea{resize:vertical;min-height:64px}
       <p class="hint" id="admErr" style="color:var(--err)"></p>
     </section>
     <div id="admPanel" class="wrap" hidden>
-      <section class="card">
-        <h2>Empresas <span id="admSave"></span></h2>
+      <section class="card" hidden>
+        <h2>Empresas</h2>
         <label class="f">Nova empresa<input id="admNovaEmp" placeholder="Ex.: Metalúrgica Silva" autocomplete="off"></label>
         <button class="btn small primary" id="bAdmAddEmp">Adicionar empresa</button>
         <p class="hint" id="admEmpErr" style="color:var(--err)"></p>
         <div class="tscroll"><table class="list" id="tAdmEmp"></table></div>
       </section>
       <section class="card" id="admFuncCard" hidden>
-        <h2><span>Funcionários · <span id="admEmpNome"></span></span><span class="mono" id="admFCnt"></span></h2>
+        <h2><span>Funcionários <span id="admSave"></span><span id="admEmpNome" hidden></span></span><span class="mono" id="admFCnt"></span></h2>
         <div class="grid">
           <label class="f">Nome completo<input id="admFNome" placeholder="Nome e sobrenome" autocapitalize="words" autocomplete="off"></label>
           <label class="f">Matrícula (opcional)<input id="admFMat" class="mono" placeholder="Ex.: TR000000" autocapitalize="characters" autocomplete="off"></label>
@@ -238,8 +241,8 @@ textarea{resize:vertical;min-height:64px}
         <div class="tscroll"><table class="list" id="tAdmF"></table></div>
       </section>
       <section class="card">
-        <h2>E-mails por empresa <span id="admEmpMailSave"></span></h2>
-        <p class="hint">Quem recebe <b>cópia</b> de todo apontamento enviado por aquela empresa (por exemplo, o fiscal do contrato ou o e-mail da própria empresa). Vários e-mails: separe por vírgula. Salva ao sair do campo.</p>
+        <h2>E-mails em cópia <span id="admEmpMailSave"></span></h2>
+        <p class="hint">Quem recebe <b>cópia</b> de todo apontamento enviado. Vários e-mails: separe por vírgula. Salva ao sair do campo.</p>
         <div class="tscroll"><table class="list" id="tAdmEmpMail"></table></div>
       </section>
       <section class="card" hidden>
@@ -257,7 +260,7 @@ textarea{resize:vertical;min-height:64px}
         </div>
         <div class="row"><button class="btn primary" id="bRel">Baixar planilha do período</button><span class="hint" id="relMsg"></span></div>
       </section>
-      <div class="row"><button class="btn ghost" id="bAdmOut">Sair da área do administrador</button></div>
+      <div class="row"><button class="btn ghost" id="bAdmOut">Voltar ao apontamento</button></div>
     </div>
   </div>
 
@@ -282,9 +285,9 @@ textarea{resize:vertical;min-height:64px}
 
 <script src="rdo-assets.js"></script>
 <script>
-const BASE = {"empresas":{"Montec":{"funcionarios":[],"ordens":[]},"Jato Dois Irmãos":{"funcionarios":[],"ordens":[]},"Equipe Instalações":{"funcionarios":[],"ordens":[]},"Peraçolli":{"funcionarios":[],"ordens":[]}},"setores":["Caldeira 2","Caldeiraria","ETEL","Evaporação","Fermentação","Fermentação (Destilaria)","Filtro Prensa","Fábrica de Açúcar","Graneleiro","Indústria","Laboratório","Levedura","Moenda","Moenda A","Portaria","Tratamento de Caldo","VLC"],"solicitantes":["Agnaldo","Alessandro","Bruno Ferreira","Danilo Bessa","Everton Pinheiro","Fabiano","Galinia","Jilson","Julio","Lucas Gama","Roberta","Rogério (Elétrica)"]};
+const BASE = {"empresas":{"Interno":{"funcionarios":[],"ordens":[]}},"setores":["Caldeira 2","Caldeiraria","ETEL","Evaporação","Fermentação","Fermentação (Destilaria)","Filtro Prensa","Fábrica de Açúcar","Graneleiro","Indústria","Laboratório","Levedura","Moenda","Moenda A","Portaria","Tratamento de Caldo","VLC"],"solicitantes":["Agnaldo","Alessandro","Bruno Ferreira","Danilo Bessa","Everton Pinheiro","Fabiano","Galinia","Jilson","Julio","Lucas Gama","Roberta","Rogério (Elétrica)"]};
 const J = {entrada:420, almIni:690, almFim:750, saida:1008, tol:15}; // minutos: 07:00, 11:30, 12:30, 16:48
-const SLUG = {"Montec":"montec","Jato Dois Irmãos":"jato","Equipe Instalações":"equipe","Peraçolli":"peracolli"};
+const SLUG = {"Interno":"interno"};
 const KEY = "apontInterno.v1";
 const DESTINO_EMAIL = "pcm@linsagro.com.br";
 const ENVIO_URL = ""; // endereço do Google Apps Script (termina em /exec). Vazio = envio pelo Outlook/.eml
@@ -301,11 +304,34 @@ const uid = () => Math.random().toString(36).slice(2,10);
 const todayISO = () => { const d=new Date(); d.setMinutes(d.getMinutes()-d.getTimezoneOffset()); return d.toISOString().slice(0,10); };
 const WD = ["domingo","segunda","terça","quarta","quinta","sexta","sábado"];
 
-let S = { empresa:null, enc:"", dias:{}, fila:[] };
+let S = { empresa:null, enc:"", dias:{}, fila:[], sessao:null };
 try { const raw = localStorage.getItem(KEY); if(raw) S = Object.assign(S, JSON.parse(raw)); } catch(e){}
 function save(){ try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){} try{ agendarRascunho(); }catch(e){} }
 
 S.fila ||= [];
+/* ---------- login: o servidor confere usuário e senha e devolve uma sessão assinada (as senhas não ficam neste arquivo) ---------- */
+const EMPRESA = "Interno"; // valor fixo: o apontamento interno não escolhe empresa (usado nas chaves do aparelho e na planilha)
+const NIVEIS = {analista:"Analista", campo:"Campo"};
+const logado = () => !!(S.sessao && S.sessao.token && S.sessao.expira > Date.now());
+const ehAnalista = () => logado() && S.sessao.nivel==="analista";
+const tok = () => logado() ? S.sessao.token : "";
+async function entrar(){
+  const u=$("lgUser").value.trim(), s=$("lgSenha").value, err=$("lgErr"); err.textContent="";
+  if(!u || !s){ err.textContent="Digite o usuário e a senha."; return; }
+  if(!ENVIO_URL){ err.textContent="O servidor ainda não está configurado (falta o endereço do Apps Script)."; return; }
+  const b=$("bLogin"); b.disabled=true; b.textContent="Entrando…";
+  try{
+    const r=await fetch(ENVIO_URL,{method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify({chave:ENVIO_CHAVE, acao:"entrar", usuario:u, senha:s})});
+    const j=await r.json();
+    if(!j.ok){ err.textContent = j.erro ? j.erro.charAt(0).toUpperCase()+j.erro.slice(1)+"." : "Não deu certo."; return; }
+    S.sessao={usuario:j.usuario, nivel:j.nivel, token:j.token, expira:j.expira}; S.empresa=EMPRESA; save();
+    $("lgSenha").value=""; tab="apont"; passo=2; render(); fetchCad(); window.scrollTo({top:0});
+  }catch(e){ err.textContent="Sem conexão com o servidor. O primeiro login precisa de internet."; }
+  finally{ b.disabled=false; b.textContent="Entrar"; }
+}
+function sair(){ S.sessao=null; save(); ADM.setores=null; ADM.emailsEmp=null; tab="apont"; render(); }
+// o servidor recusou a sessão (expirou ou a senha mudou): volta para o login sem perder o que está no aparelho
+function sessaoRecusada(j){ if(j && j.erro==="sessão expirada"){ S.sessao=null; save(); render(); toast("Sua sessão expirou. Entre de novo."); return true; } return false; }
 /* ---------- rascunho no Google: continuar o mesmo dia em outro aparelho (sem as fotos) ---------- */
 const tipoAparelho = () => /iPad|Tablet/i.test(navigator.userAgent) || (/Android/i.test(navigator.userAgent) && !/Mobile/i.test(navigator.userAgent)) ? "tablet" : (/Android|iPhone|iPod|Mobile/i.test(navigator.userAgent) ? "celular" : "computador");
 S.aparelho ||= {id:"ap-"+Math.random().toString(36).slice(2,10), nome:tipoAparelho()};
@@ -313,12 +339,12 @@ const rascUlt = {}; // último conteúdo enviado/recebido por dia (para não ree
 let rascTimer = null, rascAviso = null, rascChecado = "";
 const hhmm = iso => { try{ return new Date(iso).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}); }catch(e){ return ""; } };
 function snapDia(d){ return {equipes:d.equipes||[], linhas:d.linhas||[], ordens:d.ordens||{}, status:d.status||{}, rdo:d.rdo||{}, motivo:d.motivo||"", enc:S.enc||"", v:d.v||2}; }
-function agendarRascunho(){ if(!ENVIO_URL || !S.empresa || tab!=="apont") return; clearTimeout(rascTimer); rascTimer=setTimeout(enviarRascunho, 2500); }
+function agendarRascunho(){ if(!ENVIO_URL || !logado() || !S.empresa || tab!=="apont") return; clearTimeout(rascTimer); rascTimer=setTimeout(enviarRascunho, 2500); }
 async function enviarRascunho(forcar){
   const k=S.empresa+"|"+curDate, d=S.dias[k]; if(!d || !temConteudo(d) || (rascAviso && rascAviso.key===k && !forcar)) return;
   const snap=JSON.stringify(snapDia(d)); if(!forcar && (rascUlt[k]===snap || d.rascEnviado===snap)) return; // não recria rascunho de dia já enviado sem mudanças
   try{
-    const r=await fetch(ENVIO_URL,{method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify({chave:ENVIO_CHAVE, acao:"rascunho", empresa:S.empresa, data:curDate,
+    const r=await fetch(ENVIO_URL,{method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify({chave:ENVIO_CHAVE, token:tok(), acao:"rascunho", empresa:S.empresa, data:curDate,
       aparelho:S.aparelho.id, aparelhoNome:S.aparelho.nome, passo, base:d.rascBase||"", forcar:!!forcar, conteudo:snap})});
     const j=await r.json();
     if(j.ok){ rascUlt[k]=snap; d.rascBase=j.atualizado; try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){} return; }
@@ -326,9 +352,9 @@ async function enviarRascunho(forcar){
   }catch(e){} // sem internet: tenta de novo na próxima alteração ou quando a internet voltar
 }
 async function verificarRascunho(forcarCheck){
-  if(!ENVIO_URL || !S.empresa) return; const k=S.empresa+"|"+curDate; if(!forcarCheck && rascChecado===k) return; rascChecado=k;
+  if(!ENVIO_URL || !S.empresa || !logado()) return; const k=S.empresa+"|"+curDate; if(!forcarCheck && rascChecado===k) return; rascChecado=k;
   try{
-    const r=await fetch(ENVIO_URL,{method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify({chave:ENVIO_CHAVE, acao:"buscarRascunho", empresa:S.empresa, data:curDate})});
+    const r=await fetch(ENVIO_URL,{method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify({chave:ENVIO_CHAVE, token:tok(), acao:"buscarRascunho", empresa:S.empresa, data:curDate})});
     const j=await r.json(); const x=j.ok && j.rascunho; if(!x || k!==S.empresa+"|"+curDate) return;
     const d=S.dias[k];
     if(x.aparelho===S.aparelho.id) { if(d) d.rascBase=x.atualizado; return; }       // fui eu mesmo
@@ -357,7 +383,7 @@ function usarRascunho(){
   renderApont(); window.scrollTo({top:0}); toast("Apontamento carregado do outro aparelho. Confira e tire as fotos de novo na tela 4.");
 }
 function manterLocal(){ const a=rascAviso, d=S.dias[a.key]; if(d) d.rascBase=a.atualizado; rascAviso=null; renderApont(); enviarRascunho(true); }
-async function apagarRascunho(empresa, dataISO){ try{ await fetch(ENVIO_URL,{method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify({chave:ENVIO_CHAVE, acao:"apagarRascunho", empresa, data:dataISO})}); }catch(e){} }
+async function apagarRascunho(empresa, dataISO){ try{ await fetch(ENVIO_URL,{method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify({chave:ENVIO_CHAVE, token:tok(), acao:"apagarRascunho", empresa, data:dataISO})}); }catch(e){} }
 document.addEventListener("click", ev=>{ const b=ev.target.closest("[data-rasc-usar],[data-rasc-manter]"); if(!b || !rascAviso) return; if(b.hasAttribute("data-rasc-usar")) usarRascunho(); else manterLocal(); });
 let curDate = todayISO(), tab = "apont", splitOpen = null;
 
@@ -371,11 +397,11 @@ try { const c = JSON.parse(localStorage.getItem(CADKEY)||"null"); if(c && c.empr
 if(!CAD) CAD = cadFromBase();
 function cacheCad(){ try{ localStorage.setItem(CADKEY, JSON.stringify({...CAD, em:new Date().toISOString()})); }catch(e){} }
 async function fetchCad(){
-  if(!ENVIO_URL) return;
+  if(!ENVIO_URL || !logado()) return;
   try{
-    const r = await fetch(`${ENVIO_URL}?acao=cadastro&chave=${encodeURIComponent(ENVIO_CHAVE)}`);
+    const r = await fetch(`${ENVIO_URL}?acao=cadastro&chave=${encodeURIComponent(ENVIO_CHAVE)}&token=${encodeURIComponent(tok())}`);
     const j = await r.json();
-    if(j.ok && j.empresas && j.empresas.length){ CAD={empresas:j.empresas, funcionarios:j.funcionarios||{}}; cacheCad(); cadOrigem="atualizado agora"; if(!ADM.senha) render(); }
+    if(j.ok && j.empresas && j.empresas.length){ CAD={empresas:j.empresas, funcionarios:j.funcionarios||{}}; cacheCad(); cadOrigem="atualizado agora"; if(tab!=="admin") render(); }
   }catch(e){ cadOrigem = cadOrigem==="padrão" ? "sem internet · usando a lista padrão" : "sem internet · lista "+cadOrigem; if(!S.empresa && tab!=="admin") renderPick(); }
 }
 function funcs(){ return [...(CAD.funcionarios[S.empresa]||[])].sort((a,b)=>a.nome.localeCompare(b.nome,"pt")); }
@@ -436,22 +462,22 @@ function render(){
   renderQ();
   if(tab==="admin"){ ["vPick","vApont","vCad","vHist","bar"].forEach(x=>$(x).hidden=true); document.querySelector(".tabs").hidden=true; $("vAdmin").hidden=false; $("hTitle").textContent="Administrador"; renderAdmin(); return; }
   $("vAdmin").hidden = true;
-  const has = !!S.empresa && allEmp().includes(S.empresa);
+  if(logado()) S.empresa=EMPRESA; const has = logado();
   $("vPick").hidden = has; document.querySelector(".tabs").hidden = !has;
   $("vApont").hidden = !has || tab!=="apont"; $("vCad").hidden = !has || tab!=="cad"; $("vHist").hidden = !has || tab!=="hist";
   $("bar").hidden = !has || tab!=="apont";
-  $("hTitle").textContent = has ? S.empresa : "Apontamento Interno";
+  $("hTitle").textContent = "Apontamento Interno";
   if(!has){ renderPick(); return; }
   if(tab==="apont") renderApont(); else if(tab==="cad") renderCad(); else renderHist();
 }
 
-function renderPick(){
-  $("pickList").innerHTML = allEmp().map(n=>`<button class="btn" data-emp="${esc(n)}">${esc(n)}</button>`).join("") || `<div class="empty">Nenhuma empresa cadastrada.</div>`;
-  $("cadSync").textContent = "Lista de empresas: "+cadOrigem;
+function renderPick(){ // tela de login
+  if(S.sessao && !logado() && !$("lgErr").textContent) $("lgErr").textContent="Sua sessão expirou. Entre de novo.";
+  if(!ENVIO_URL) $("lgErr").textContent="O servidor ainda não está configurado (falta o endereço do Apps Script).";
 }
 
 function renderCad(){
-  $("cEmp").textContent = S.empresa;
+  $("cEmp").textContent = S.sessao.usuario+" · "+(NIVEIS[S.sessao.nivel]||S.sessao.nivel); $("bAdmin").hidden = !ehAnalista();
   const fs = funcs();
   $("cFCnt").textContent = fs.length;
   $("tFunc").innerHTML = `<tr><th>Nome completo</th><th>Matrícula</th></tr>` + fs.map(f=>`<tr><td>${esc(f.nome)}</td><td class="mono">${esc(f.mat||"—")}</td></tr>`).join("");
@@ -471,8 +497,8 @@ function empSlug(n){ const e=CAD.empresas.find(x=>x.nome===n); return ((e&&e.slu
 /* ---------- área do administrador ---------- */
 const ADM = { senha:null, sel:null, conf:null };
 async function admPost(body){
-  const r = await fetch(ENVIO_URL, {method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify({chave:ENVIO_CHAVE, ...body})});
-  return r.json();
+  const r = await fetch(ENVIO_URL, {method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify({chave:ENVIO_CHAVE, token:tok(), ...body})});
+  const j=await r.json(); sessaoRecusada(j); return j;
 }
 async function admLogin(){
   const s=$("admSenha").value; $("admErr").textContent="";
@@ -486,16 +512,16 @@ async function admLogin(){
   finally{ b.disabled=false; b.textContent="Entrar"; }
 }
 async function fetchCadFresh(){
-  try{ const r=await fetch(`${ENVIO_URL}?acao=cadastro&chave=${encodeURIComponent(ENVIO_CHAVE)}`); const j=await r.json();
+  try{ const r=await fetch(`${ENVIO_URL}?acao=cadastro&chave=${encodeURIComponent(ENVIO_CHAVE)}&token=${encodeURIComponent(tok())}`); const j=await r.json();
     if(j.ok && j.empresas && j.empresas.length){ CAD={empresas:j.empresas, funcionarios:j.funcionarios||{}}; cacheCad(); cadOrigem="atualizado agora"; }
     else if(j.ok){ ADM.vazio=true; } // servidor ainda sem cadastro: o primeiro "salvar" envia a lista atual
   }catch(e){}
 }
 async function admSave(msg){
   const el=$("admSave"); el.innerHTML=`<span class="chip info">Salvando…</span>`;
-  try{ const j=await admPost({acao:"salvarCadastro", senha:ADM.senha, cadastro:CAD});
+  try{ const j=await admPost({acao:"salvarCadastro", cadastro:CAD});
     if(j.ok){ cacheCad(); cadOrigem="atualizado agora"; el.innerHTML=`<span class="chip ok">Salvo no servidor</span>`; if(msg) toast(msg); }
-    else { el.innerHTML=`<span class="chip err">Não salvou</span>`; toast("O servidor recusou: "+(j.erro||"erro")); if(j.erro==="senha incorreta"){ ADM.senha=null; renderAdmin(); } }
+    else { el.innerHTML=`<span class="chip err">Não salvou</span>`; toast("O servidor recusou: "+(j.erro||"erro"));  }
   }catch(e){ el.innerHTML=`<span class="chip err">Sem internet · não salvou</span>`; toast("Sem internet. A alteração não foi salva no servidor."); }
 }
 function periodoPadrao(){ const h=new Date(); let y=h.getFullYear(), m=h.getMonth(); if(h.getDate()>20) m++; // fechamento: 21 do mês anterior a 20 do mês
@@ -512,19 +538,20 @@ function renderEmailsEmp(){
 }
 async function salvarEmailsEmp(){
   const el=$("admEmpMailSave"); el.innerHTML=`<span class="chip info">Salvando…</span>`;
-  try{ const j=await admPost({acao:"salvarEmailsEmpresas", senha:ADM.senha, empresas:ADM.emailsEmp});
+  try{ const j=await admPost({acao:"salvarEmailsEmpresas", empresas:ADM.emailsEmp});
     el.innerHTML = j.ok ? `<span class="chip ok">Salvo</span>` : `<span class="chip err">${j.erro==="senha incorreta"?"Senha incorreta":"Não salvou: atualize o script do Google"}</span>`; }
   catch(e){ el.innerHTML=`<span class="chip err">Sem internet · não salvou</span>`; }
 }
-async function carregarSetores(){ try{ const j=await admPost({acao:"setores", senha:ADM.senha}); ADM.setores = j.ok ? (j.setores||{}) : {}; ADM.emailsEmp = j.ok ? (j.empresas||{}) : {}; renderEmailsEmp(); if(!j.ok) $("admSetSave").innerHTML=`<span class="chip warn">Atualize o script do Google</span>`; }catch(e){ ADM.setores={}; } renderSetores(); }
+async function carregarSetores(){ try{ const j=await admPost({acao:"setores"}); ADM.setores = j.ok ? (j.setores||{}) : {}; ADM.emailsEmp = j.ok ? (j.empresas||{}) : {}; renderEmailsEmp(); if(!j.ok) $("admSetSave").innerHTML=`<span class="chip warn">Atualize o script do Google</span>`; }catch(e){ ADM.setores={}; } renderSetores(); }
 async function salvarSetores(){
   const el=$("admSetSave"); el.innerHTML=`<span class="chip info">Salvando…</span>`;
-  try{ const j=await admPost({acao:"salvarSetores", senha:ADM.senha, setores:ADM.setores});
+  try{ const j=await admPost({acao:"salvarSetores", setores:ADM.setores});
     el.innerHTML = j.ok ? `<span class="chip ok">Salvo</span>` : `<span class="chip err">Não salvou: ${esc(j.erro||"erro")}</span>`; }
   catch(e){ el.innerHTML=`<span class="chip err">Sem internet · não salvou</span>`; }
 }
 function renderAdmin(){
-  const on=!!ADM.senha; $("admLogin").hidden=on; $("admPanel").hidden=!on; if(!on) return;
+  const on=ehAnalista(); $("admLogin").hidden=true; $("admPanel").hidden=!on; if(!on){ tab="cad"; render(); return; }
+  ADM.sel=EMPRESA; // um cadastro só: os funcionários do apontamento interno
   const re=$("relEmp"), atual=re.value; re.innerHTML=CAD.empresas.map(e=>`<option ${e.nome===atual?"selected":""}>${esc(e.nome)}</option>`).join("");
   if(!$("relDe").value){ const [a,b]=periodoPadrao(); $("relDe").value=a; $("relAte").value=b; }
   if(!ADM.setores){ ADM.setores={}; ADM.emailsEmp={}; carregarSetores(); } else { renderSetores(); renderEmailsEmp(); }
@@ -568,15 +595,16 @@ document.addEventListener("click", ev=>{
   if(t.dataset.admRmf){ const n=t.dataset.admRmf; if(ADM.conf!=="f:"+n){ ADM.conf="f:"+n; renderAdmin(); return; }
     CAD.funcionarios[ADM.sel]=(CAD.funcionarios[ADM.sel]||[]).filter(f=>f.nome!==n); ADM.conf=null; renderAdmin(); admSave(n+" removido."); return; }
   switch(t.id){
-    case "bAdmin": tab="admin"; render(); break;
-    case "bAdmBack": tab="apont"; S.empresa=null; render(); break;
+    case "bAdmin": if(ehAnalista()){ tab="admin"; render(); window.scrollTo({top:0}); } break;
+    case "bAdmBack": tab="cad"; render(); break;
     case "bRel": baixarPeriodo(); break;
-    case "bAdmOut": ADM.setores=null; ADM.emailsEmp=null; ADM.senha=null; ADM.sel=null; tab="apont"; S.empresa=null; render(); fetchCad(); break;
+    case "bAdmOut": ADM.setores=null; ADM.emailsEmp=null; tab="apont"; render(); fetchCad(); break;
+    case "bLogin": entrar(); break;
     case "bAdmEnter": admLogin(); break;
     case "bAdmAddEmp": admAddEmp(); break;
     case "bAdmAddF": admAddF(); break;
     case "bQTry": processQueue(true); break;
-    case "bSwitch": S.empresa=null; save(); render(); break;
+    case "bSwitch": sair(); break;
   }
 });
 document.addEventListener("change", ev=>{
@@ -590,7 +618,7 @@ document.addEventListener("change", ev=>{
   if(t.dataset && t.dataset.admMat!==undefined){ const f=(CAD.funcionarios[ADM.sel]||[]).find(x=>x.nome===t.dataset.admMat); if(f){ f.mat=t.value.trim().toUpperCase(); t.value=f.mat; admSave("Matrícula de "+f.nome+" salva."); } }
 });
 document.addEventListener("keydown", ev=>{ if(ev.key!=="Enter") return; const id=ev.target.id;
-  if(id==="admSenha") admLogin(); else if(id==="admNovaEmp") admAddEmp(); else if(id==="admFNome"||id==="admFMat") admAddF(); });
+  if(id==="lgUser"||id==="lgSenha") entrar(); else if(id==="admSenha") admLogin(); else if(id==="admNovaEmp") admAddEmp(); else if(id==="admFNome"||id==="admFMat") admAddF(); });
 
 /* ---------- geração do .xlsx (sem biblioteca) ---------- */
 const CRC = (()=>{ const t=new Uint32Array(256); for(let n=0;n<256;n++){ let c=n; for(let k=0;k<8;k++) c = c&1 ? 0xEDB88320^(c>>>1) : c>>>1; t[n]=c>>>0; } return t; })();
@@ -633,7 +661,7 @@ async function baixarPeriodo(){
   if(!emp || !de || !ate || ate<de){ msg.textContent="Escolha a empresa e um período válido."; return; }
   b.disabled=true; b.textContent="Buscando…"; msg.textContent="";
   try{
-    const j=await admPost({acao:"relatorio", senha:ADM.senha, empresa:emp, de:fmtD(de), ate:fmtD(ate)});
+    const j=await admPost({acao:"relatorio", empresa:emp, de:fmtD(de), ate:fmtD(ate)});
     if(!j.ok){ msg.textContent = j.erro==="ação desconhecida" || !j.erro ? "Atualize o script do Google (Codigo.gs novo) para usar esta planilha." : "Não deu certo: "+j.erro; return; }
     const L=(j.linhas||[]).map(r=>({...r, iso:brIso(r.data), tot:hmMin(r.total)||0, lt:hmMin(r.ltTempo)}));
     if(!L.length){ msg.textContent=`Nenhum apontamento recebido de ${emp} entre ${fmtD(de)} e ${fmtD(ate)}.`; return; }
@@ -822,7 +850,7 @@ async function sendMail(){
   const btn=$("bMail"); btn.disabled=true; btn.textContent="Montando RDO…";
   const anexos = await rdoPayload(d, envioN); // vai só a planilha + o RDO em PDF (as fotos já estão dentro do PDF)
   btn.disabled=false;
-  const payload = {chave:ENVIO_CHAVE, id, empresa:S.empresa, data:curDate.split("-").reverse().join("/"), assunto:subject,
+  const payload = {chave:ENVIO_CHAVE, token:tok(), id, empresa:S.empresa, data:curDate.split("-").reverse().join("/"), assunto:subject,
     corpo: body,
     nomeArquivo:fname, arquivo:await b64(blob), anexos, envio:envioN, motivo:envioN>1?motivo:"", encarregado:S.enc.trim(),
     pessoas:pessoasDe(d.linhas), linhas:payloadLinhas(d)};
@@ -846,7 +874,7 @@ async function processQueue(interativo){
         if(!payload){ S.fila = S.fila.filter(x=>x.id!==item.id); continue; } // já entregue pelo segundo plano
         const r = await fetch(ENVIO_URL, {method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify(payload)});
         const j = await r.json();
-        if(!j.ok){ falhou = "servidor: "+(j.erro||"erro"); item.erro=j.erro||"erro"; break; }
+        if(!j.ok){ falhou = "servidor: "+(j.erro||"erro"); item.erro=j.erro||"erro"; if(j.erro==="sessão expirada" && logado() && payload.token!==tok()){ payload.token=tok(); idbPut("fila",{...item, payload, url:ENVIO_URL}); } break; }
         S.fila = S.fila.filter(x=>x.id!==item.id); idbDel("fila", item.id);
         const dd = S.dias[item.empresa+"|"+item.dataISO]; const ev = dd && dd.envios.find(x=>x.id===item.id); if(ev){ ev.status="enviado"; ev.recebido=new Date().toISOString(); }
         enviados++; save();
@@ -1340,7 +1368,7 @@ function html3(){
           <label class="f">Sub-área<select data-es="sub" data-eq="${eq.id}" data-k="${o.k}" ${o.setor?"":"disabled"}>${op(subs, o.solicitante, o.setor?"Escolha…":"Escolha a área primeiro")}</select></label>
         </div>
         ${o.fora ? "" : `<label class="f">Serviço da base<select data-es="serv" data-eq="${eq.id}" data-k="${o.k}" ${o.solicitante?"":"disabled"}>${servOpts}</select></label>`}
-        <label class="alm"><input type="checkbox" data-es="fora" data-eq="${eq.id}" data-k="${o.k}" ${o.fora?"checked":""}> Ordem fora da base (digitar ordem e descrição)</label>
+        <label class="alm" style="white-space:normal"><input type="checkbox" data-es="fora" data-eq="${eq.id}" data-k="${o.k}" ${o.fora?"checked":""}> Ordem fora da base (digitar ordem e descrição)</label>
         ${base ? `<div class="hint">Local de instalação: <b class="mono">${esc(base.local||"—")}</b> · ${base.nops} ${base.nops==1?"tarefa":"tarefas"} previstas · ${String(base.h).replace(".",",")} HH previsto</div>` : ""}
         <div class="grid">
           <label class="f">Nº da ordem<input data-eo="ordem" data-eq="${eq.id}" data-k="${o.k}" value="${esc(o.ordem)}" inputmode="numeric" maxlength="8" placeholder="40500000" class="mono" ${base&&base.ordem?"readonly":""}></label>
@@ -1457,14 +1485,14 @@ function html5(){
 }
 function updateBar(){
   const d=day(), lin=d.linhas;
-  $("bPrev").textContent = passo===2 ? "Trocar empresa" : "Voltar";
+  $("bPrev").textContent = "Voltar"; $("bPrev").style.visibility = passo===2 ? "hidden" : "";
   $("bNext").hidden = passo===5; $("bMail").hidden = passo!==5;
   $("sum").innerHTML = lin.length ? `<b>${durTxt(hhDe(lin))}</b> HH<br>${pessoasDe(lin)} pessoas · ${d.equipes.length} equipe${d.equipes.length===1?"":"s"}` : `<span>Tela ${passo} de 5</span>`;
   if(!qRunning) $("bMail").textContent = d.envios.length ? "Reenviar" : "Enviar";
 }
 function renderSum(){ if(tab==="apont" && S.empresa && !$("vApont").hidden){ if(passo===5) renderApont(); else updateBar(); } }
 function irPara(p){
-  if(p<2){ S.empresa=null; save(); render(); return; }
+  if(p<2) return;
   if(p>passo){ const bloq=podeIr(p); if(bloq){ passo=bloq; confLimpar=null; renderApont(); window.scrollTo({top:0,behavior:"smooth"}); toast("Complete esta tela antes de seguir."); return; } }
   passo=p; confLimpar=null; confRm=null; trocaData=null; renderApont(); window.scrollTo({top:0,behavior:"smooth"});
 }
@@ -1598,8 +1626,7 @@ document.addEventListener("keydown", ev=>{ if(ev.key==="Enter" && ev.target.id &
 
 
 /* ---------- início ---------- */
-const h = location.hash.slice(1).toLowerCase(); const fromHash = Object.keys(SLUG).find(n=>SLUG[n]===h);
-if(!fromHash){ const e=CAD.empresas.find(x=>x.slug===h); S.empresa = e ? e.nome : null; } else S.empresa = fromHash; // sempre abre na escolha da empresa (a não ser que o link já traga #empresa)
+S.empresa = EMPRESA; // sem sessão válida, render() mostra a tela de login
 render();
 fetchCad();
 reconciliar();

@@ -120,6 +120,7 @@ table.list th{font:600 .72rem var(--f-display);text-transform:uppercase;letter-s
 .steps .t{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .steps button.done .n{background:var(--ok-bg);border-color:var(--ok);color:var(--ok)}
 .steps button.cur{color:var(--ink)}
+.steps button:disabled{cursor:default}
 .steps button.cur .n{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .eqcard{border:1px solid var(--line);border-radius:var(--r);background:var(--surface);display:grid;gap:12px;padding:14px;min-width:0}
 .eqhead{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
@@ -164,6 +165,7 @@ textarea{resize:vertical;min-height:64px}
 @media (max-width:420px){.eqitem{grid-template-columns:64px 1fr 1fr}.eqitem .btn{grid-column:1/-1}}
 .anxi input{min-height:34px;padding:4px 8px;font-size:.82rem;margin-top:4px}
 /* caixa de confirmação (Sair) */
+.topdate{width:auto;min-height:34px;padding:4px 8px;font-size:.85rem;font-family:var(--f-mono)}
 .modal{position:fixed;inset:0;z-index:30;background:rgba(8,14,30,.55);display:grid;place-items:center;padding:16px}
 .mbox{background:var(--surface);color:var(--ink);border-radius:var(--r);padding:18px;max-width:420px;width:100%;display:grid;gap:12px;box-shadow:0 10px 40px rgba(0,0,0,.35)}
 .mbox h2{margin:0;font:700 1.1rem var(--f-display);color:var(--err)}
@@ -176,7 +178,7 @@ textarea{resize:vertical;min-height:64px}
   <header class="top">
     <div class="brand">
       <h1 id="hTitle">Apontamento Interno</h1>
-      <button class="btn small ghost danger" id="bSairTopo" hidden>Sair</button>
+      <span class="row" style="gap:6px"><input type="date" id="cDiaTopo" class="topdate" hidden aria-label="Dia do lançamento (para lançar retroativo)"><button class="btn small ghost danger" id="bSairTopo" hidden>Sair</button></span>
     </div>
     <nav class="tabs" role="tablist">
       <button id="tabA" role="tab" aria-selected="true" data-tab="apont">Apontamento</button>
@@ -346,13 +348,16 @@ async function entrar(){
 /* Sair: pergunta antes e apaga o que ainda não foi enviado neste aparelho */
 const diasNaoEnviados = () => Object.keys(S.dias).filter(k=>!(S.dias[k].envios||[]).length && temConteudo(S.dias[k])).map(k=>k.split("|")[1]).sort();
 function pedirSair(){
-  const pend=diasNaoEnviados(), fila=(S.fila||[]).length, fotos=pend.reduce((a,d)=>a+((S.dias[EMPRESA+"|"+d]||{}).anexos||[]).length,0);
-  $("dlgSairTxt").innerHTML = (pend.length
-      ? `Se você sair, <b>vai perder todo o progresso que ainda não foi enviado</b> neste aparelho: ${pend.length===1?"o apontamento de "+fmtD(pend[0]):pend.length+" dias ("+pend.map(fmtD).join(", ")+")"}, com equipes, ordens, horários${fotos?" e "+fotos+" foto(s)":""}. <b>Não dá para desfazer.</b>`
+  const pend=diasNaoEnviados(), C=S.campo||{}, nC=totalNaoLancado(), fila=(S.fila||[]).length, fotos=pend.reduce((a,d)=>a+((S.dias[EMPRESA+"|"+d]||{}).anexos||[]).length,0);
+  const partes=[];
+  if(nC) partes.push(nC===1 ? "1 equipe que ainda não foi lançada" : nC+" equipes que ainda não foram lançadas");
+  if(pend.length) partes.push((pend.length===1?"o apontamento de "+fmtD(pend[0]):pend.length+" dias ("+pend.map(fmtD).join(", ")+")")+", com equipes, ordens, horários"+(fotos?" e "+fotos+" foto(s)":""));
+  $("dlgSairTxt").innerHTML = (partes.length
+      ? `Se você sair, <b>vai perder todo o progresso que ainda não foi enviado</b> neste aparelho: ${partes.join("; e ")}. <b>Não dá para desfazer.</b>`
       : "Não há nada pendente neste aparelho.")
     + (fila ? `<br><br>${fila} envio(s) aguardando internet continuam guardados e saem sozinhos quando o sinal voltar.` : "")
-    + "<br><br>Os dias já enviados continuam na aba Enviados.";
-  $("bSairSim").textContent = pend.length ? "Sim, sair e perder o progresso" : "Sim, sair";
+    + "<br><br>O que já foi enviado não é apagado.";
+  $("bSairSim").textContent = partes.length ? "Sim, sair e perder o progresso" : "Sim, sair";
   $("dlgSair").hidden=false; $("bSairNao").focus();
 }
 function fecharSair(){ $("dlgSair").hidden=true; }
@@ -362,6 +367,7 @@ function confirmarSair(){
     if(temConteudo(d) && ENVIO_URL && logado()) apagarRascunho(k.split("|")[0], k.split("|")[1]); // o rascunho no servidor também sai
     delete S.dias[k]; });
   clearTimeout(rascTimer); rascAviso=null; S.enc=""; S.esNovo=null; curDate=todayISO(); passo=2; trocaData=null; confLimpar=null; confRm=null;
+  if(S.campo){ S.campo.dias={}; S.campo.atual=null; S.campo.mostrarErros=false; S.campo.dia=""; }
   fecharSair(); sair(); window.scrollTo({top:0}); toast("Você saiu. O que não tinha sido enviado foi apagado.");
 }
 document.addEventListener("click", ev=>{ const id=ev.target.id;
@@ -377,7 +383,7 @@ const rascUlt = {}; // último conteúdo enviado/recebido por dia (para não ree
 let rascTimer = null, rascAviso = null, rascChecado = "";
 const hhmm = iso => { try{ return new Date(iso).toLocaleTimeString("pt-BR",{hour:"2-digit",minute:"2-digit"}); }catch(e){ return ""; } };
 function snapDia(d){ return {equipes:d.equipes||[], linhas:d.linhas||[], ordens:d.ordens||{}, status:d.status||{}, rdo:d.rdo||{}, motivo:d.motivo||"", enc:S.enc||"", v:d.v||2}; }
-function agendarRascunho(){ if(!ENVIO_URL || !logado() || !S.empresa || tab!=="apont") return; clearTimeout(rascTimer); rascTimer=setTimeout(enviarRascunho, 2500); }
+function agendarRascunho(){ if(!ENVIO_URL || !logado() || modoCampo() || !S.empresa || tab!=="apont") return; clearTimeout(rascTimer); rascTimer=setTimeout(enviarRascunho, 2500); }
 async function enviarRascunho(forcar){
   const k=S.empresa+"|"+curDate, d=S.dias[k]; if(!d || !temConteudo(d) || (rascAviso && rascAviso.key===k && !forcar)) return;
   const snap=JSON.stringify(snapDia(d)); if(!forcar && (rascUlt[k]===snap || d.rascEnviado===snap)) return; // não recria rascunho de dia já enviado sem mudanças
@@ -390,7 +396,7 @@ async function enviarRascunho(forcar){
   }catch(e){} // sem internet: tenta de novo na próxima alteração ou quando a internet voltar
 }
 async function verificarRascunho(forcarCheck){
-  if(!ENVIO_URL || !S.empresa || !logado()) return; const k=S.empresa+"|"+curDate; if(!forcarCheck && rascChecado===k) return; rascChecado=k;
+  if(!ENVIO_URL || !S.empresa || !logado() || modoCampo()) return; const k=S.empresa+"|"+curDate; if(!forcarCheck && rascChecado===k) return; rascChecado=k;
   try{
     const r=await fetch(ENVIO_URL,{method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify({chave:ENVIO_CHAVE, token:tok(), acao:"buscarRascunho", empresa:S.empresa, data:curDate})});
     const j=await r.json(); const x=j.ok && j.rascunho; if(!x || k!==S.empresa+"|"+curDate) return;
@@ -504,8 +510,9 @@ function render(){
   $("vPick").hidden = has; document.querySelector(".tabs").hidden = !has;
   $("vApont").hidden = !has || tab!=="apont"; $("vCad").hidden = !has || tab!=="cad"; $("vHist").hidden = !has || tab!=="hist";
   $("bar").hidden = !has || tab!=="apont";
-  $("hTitle").textContent = "Apontamento Interno"; $("bSairTopo").hidden = !has;
+  $("hTitle").textContent = "Apontamento Interno"; $("bSairTopo").hidden = !has; $("cDiaTopo").hidden = true;
   if(!has){ renderPick(); return; }
+  if(modoCampo()){ renderCampo(); return; }
   if(tab==="apont") renderApont(); else if(tab==="cad") renderCad(); else renderHist();
 }
 
@@ -915,7 +922,7 @@ async function processQueue(interativo){
         if(!j.ok){ falhou = "servidor: "+(j.erro||"erro"); item.erro=j.erro||"erro"; if(j.erro==="sessão expirada" && logado() && payload.token!==tok()){ payload.token=tok(); idbPut("fila",{...item, payload, url:ENVIO_URL}); } break; }
         S.fila = S.fila.filter(x=>x.id!==item.id); idbDel("fila", item.id);
         const dd = S.dias[item.empresa+"|"+item.dataISO]; const ev = dd && dd.envios.find(x=>x.id===item.id); if(ev){ ev.status="enviado"; ev.recebido=new Date().toISOString(); }
-        enviados++; save();
+        loteEntregue(item.id); enviados++; save();
       }catch(e){ falhou="rede"; break; }
     }
   } finally { qRunning=false; if(interativo) btn.disabled=false; }
@@ -946,7 +953,7 @@ function pedirEnvioEmSegundoPlano(){ try{ navigator.serviceWorker && navigator.s
 async function reconciliar(){
   const ent = await idbAll("entregues"); if(!ent || !ent.length) { await garantirFilaNoIdb(); return; }
   ent.forEach(x=>{ S.fila = S.fila.filter(f=>f.id!==x.id);
-    Object.values(S.dias).forEach(dd=>{ const ev=(dd.envios||[]).find(e=>e.id===x.id); if(ev){ ev.status="enviado"; ev.recebido=x.recebido; } });
+    Object.values(S.dias).forEach(dd=>{ const ev=(dd.envios||[]).find(e=>e.id===x.id); if(ev){ ev.status="enviado"; ev.recebido=x.recebido; } }); loteEntregue(x.id, x.recebido);
     idbDel("entregues", x.id); });
   save(); await garantirFilaNoIdb();
   if(tab==="apont" && S.empresa) renderSum(); else if(tab==="hist") renderHist(); renderQ();
@@ -1524,11 +1531,11 @@ function html5(){
 function updateBar(){
   const d=day(), lin=d.linhas;
   $("bPrev").textContent = "Voltar"; $("bPrev").style.visibility = passo===2 ? "hidden" : "";
-  $("bNext").hidden = passo===5; $("bMail").hidden = passo!==5;
+  $("bNext").hidden = passo===5; $("bNext").textContent = "Próximo"; $("bMail").hidden = passo!==5; if(!qRunning) $("bMail").disabled = false;
   $("sum").innerHTML = lin.length ? `<b>${durTxt(hhDe(lin))}</b> HH<br>${pessoasDe(lin)} pessoas · ${d.equipes.length} equipe${d.equipes.length===1?"":"s"}` : `<span>Tela ${passo} de 5</span>`;
   if(!qRunning) $("bMail").textContent = d.envios.length ? "Reenviar" : "Enviar";
 }
-function renderSum(){ if(tab==="apont" && S.empresa && !$("vApont").hidden){ if(passo===5) renderApont(); else updateBar(); } }
+function renderSum(){ if(modoCampo()){ renderCampo(); return; } if(tab==="apont" && S.empresa && !$("vApont").hidden){ if(passo===5) renderApont(); else updateBar(); } }
 function irPara(p){
   if(p<2) return;
   if(p>passo){ const bloq=podeIr(p); if(bloq){ passo=bloq; confLimpar=null; renderApont(); window.scrollTo({top:0,behavior:"smooth"}); toast("Complete esta tela antes de seguir."); return; } }
@@ -1569,7 +1576,7 @@ function colocar(eq, nomes){
 
 /* ---------- eventos do fluxo ---------- */
 document.addEventListener("click", ev=>{
-  const t=ev.target.closest("button"); if(!t || !t.closest("#vApont, #bar")) return;
+  const t=ev.target.closest("button"); if(!t || !t.closest("#vApont, #bar") || modoCampo()) return;
   const d=day(), ds=t.dataset;
   if(ds.step){ irPara(+ds.step); return; }
   if(ds.goto){ irPara(+ds.goto); return; }
@@ -1611,7 +1618,7 @@ document.addEventListener("click", ev=>{
   }
 });
 document.addEventListener("change", ev=>{
-  const t=ev.target; if(!t.closest || !t.closest("#vApont")) return; const d=day(), ds=t.dataset;
+  const t=ev.target; if(!t.closest || !t.closest("#vApont") || modoCampo()) return; const d=day(), ds=t.dataset;
   if(t.id==="esMod"){ const marc=marcados(); S.esNovo={mod:t.value, rec:""}; save(); renderApont(); remarcar(marc); return; }
   if(t.id==="esRec"){ const marc=marcados(); S.esNovo.rec=t.value; save(); renderApont(); remarcar(marc); return; }
   if(ds.es){ const eq=findEq(ds.eq), o=eq.ordens.find(x=>x.k===ds.k);
@@ -1649,7 +1656,7 @@ document.addEventListener("change", ev=>{
   if(ds.ocf && t.tagName==="SELECT"){ const x=findEq(ds.eq).rdo.ocorr.find(o=>o.id===ds.id); if(x){ x[ds.ocf]=t.value; save(); renderApont(); } return; }
 });
 document.addEventListener("input", ev=>{
-  const t=ev.target; if(!t.closest || !t.closest("#vApont")) return; const d=day(), ds=t.dataset;
+  const t=ev.target; if(!t.closest || !t.closest("#vApont") || modoCampo()) return; const d=day(), ds=t.dataset;
   if(t.id==="fEnc"){ S.enc=t.value; save(); return; }
   if(t.id==="fParada"){ d.rdo.parada=t.value; save(); return; }
   if(t.id==="fMotivo"){ d.motivo=t.value; save(); return; }
@@ -1662,6 +1669,104 @@ document.addEventListener("input", ev=>{
 });
 document.addEventListener("keydown", ev=>{ if(ev.key==="Enter" && ev.target.id && ev.target.id.startsWith("eqNome-")){ ev.preventDefault(); document.querySelector(`[data-eqadd="${ev.target.id.slice(7)}"]`).click(); } });
 
+
+/* ================= NÍVEL CAMPO =================
+   Painel do dia (equipes lançadas + "+" + "Lançar o dia") → "+" abre: Período e clima → Revisão → volta ao painel.
+   A data no topo só escolhe o dia do painel (retroativo); não busca histórico no servidor. */
+const modoCampo = () => logado() && S.sessao.nivel==="campo";
+const PERIODOS_C = ["Manhã","Tarde"];
+function campo(){
+  const C = S.campo ||= {};
+  C.dias ||= {}; C.passo ||= "periodo"; if(C.atual===undefined) C.atual=null;
+  if(!C.dia || C.dia>todayISO()) C.dia=todayISO();
+  return C;
+}
+const itensDia = d => { const D=campo().dias; D[d] ||= {itens:[]}; D[d].itens ||= []; return D[d].itens; };
+const totalNaoLancado = () => { const C=S.campo||{}; return Object.values(C.dias||{}).reduce((a,x)=>a+(x.itens||[]).length,0) + (C.atual?1:0); };
+const novoItem = dia => ({id:"eq-"+uid(), dia, criado:new Date().toISOString(), periodo:"", clima:"", cond:""});
+function issuesC(a){
+  const out=[];
+  if(!a.periodo) out.push("Escolha o período (manhã ou tarde).");
+  if(!a.clima) out.push("Escolha o clima.");
+  if(!a.cond) out.push("Escolha a condição de trabalho.");
+  return out;
+}
+function renderCampo(){
+  const C=campo(), a=C.atual, p=a ? C.passo : "painel";
+  ["vPick","vCad","vHist","vAdmin"].forEach(x=>$(x).hidden=true); document.querySelector(".tabs").hidden=true;
+  $("vApont").hidden=false; $("bar").hidden=false; $("hTitle").textContent="Apontamento Interno"; $("bSairTopo").hidden=false;
+  const dTopo=$("cDiaTopo"); dTopo.hidden = p!=="painel"; dTopo.max=todayISO(); dTopo.value=C.dia;
+  $("steps").innerHTML = p==="painel" ? "" : [["periodo","Período e clima"],["revisao","Revisão"]].map(([k,t],i)=>{ const cur=k===p, done=p==="revisao"&&k==="periodo";
+    return `<button type="button" disabled tabindex="-1" class="${cur?"cur":done?"done":""}"><span class="n">${done?"✓":i+1}</span><span class="t">${t}</span></button>`; }).join("");
+  const bP=$("bPrev"), bN=$("bNext"), bM=$("bMail");
+  const seg=(grp,opts,val)=>`<div class="seg" role="group">${opts.map(v=>`<button type="button" data-${grp}="1" data-v="${esc(v)}" aria-pressed="${val===v}">${esc(v)}</button>`).join("")}</div>`;
+  if(p==="painel"){
+    const its=itensDia(C.dia), n=its.length, hoje=C.dia===todayISO(), dt=new Date(C.dia+"T12:00:00");
+    $("pBody").innerHTML = `<section class="card"><h2>Dia ${hoje?'<span class="chip ok">Hoje</span>':'<span class="chip warn">Retroativo</span>'}</h2>
+        <div style="font:700 1.25rem var(--f-display);text-transform:capitalize">${WD[dt.getDay()]}, ${fmtD(C.dia)}</div>
+        ${hoje?"":`<div class="issue warn">Você está lançando um dia anterior. As equipes adicionadas aqui ficam com a data ${fmtD(C.dia)}.</div><div class="row"><button class="btn small" data-c-hoje>Voltar para hoje</button></div>`}
+        <p class="hint">Para lançar outro dia (retroativo), troque a data no topo da tela.</p></section>
+      <section class="card"><h2>Equipes do dia <span class="mono">${n}</span></h2>
+      ${n ? its.map((it,i)=>`<div class="ordr"><div class="oh"><b style="font-family:var(--f-display)">Equipe ${i+1}</b><span><span class="chip info">${esc(it.periodo)}</span> <span class="hint mono">${hhmm(it.criado)}</span></span></div>
+        <span class="hint">Clima: <b>${esc(it.clima)}</b> · Condição: <b>${esc(it.cond)}</b></span>
+        <div class="row"><button class="btn small" data-c-edit="${it.id}">Editar</button><button class="btn small ghost danger" data-c-del="${it.id}">${confRm==="c:"+it.id?"Confirmar exclusão":"Excluir"}</button></div></div>`).join("")
+        : `<div class="empty">Nenhuma equipe lançada neste dia ainda.</div>`}
+      </section>
+      <button class="btn primary" id="cNovo" style="min-height:56px;font-size:1.05rem;align-self:center;padding-inline:22px;border-radius:999px"><span aria-hidden="true" style="font-size:1.6rem;line-height:1;font-weight:400">+</span> Adicionar equipe</button>`;
+    bP.style.visibility="hidden"; bN.hidden=true; bM.hidden=false; if(!qRunning){ bM.textContent="Lançar o dia"; bM.disabled=false; }
+    $("sum").innerHTML = `<b>${n}</b> equipe${n===1?"":"s"}<br>no dia`;
+    return;
+  }
+  const its=itensDia(a.dia), idx=its.findIndex(x=>x.id===a.id), edit=idx>=0, num=edit?idx+1:its.length+1;
+  const cancelBox = confRm==="c:cancelar" ? `<div class="split"><b>${edit?"Descartar as alterações?":"Descartar esta equipe?"}</b><span>${edit?"A equipe volta como estava no painel.":"O que foi preenchido nela será apagado."}</span>
+      <div class="row"><button class="btn small danger" data-c-descartar>Descartar</button><button class="btn small" data-c-continuar>Continuar preenchendo</button></div></div>` : "";
+  if(p==="periodo"){
+    const e=issuesC(a);
+    $("pBody").innerHTML = cancelBox + `<section class="card"><h2>${edit?"Editando":"Nova"} · Equipe ${num} <span class="chip info">${fmtD(a.dia)}</span></h2>
+        <div class="per"><span class="pl">Período</span>${seg("cper",PERIODOS_C,a.periodo)}</div></section>
+      <section class="card"><h2>Condições climáticas</h2>
+        <div class="per"><span class="hint">Clima</span>${seg("ccl",CLIMAS,a.clima)}<span class="hint">Condição de trabalho</span>${seg("ccn",CONDS,a.cond)}</div></section>
+      ${C.mostrarErros && e.length ? `<section class="card"><h2>Falta para continuar</h2><div class="issues">${e.map(m=>`<div class="issue err">${esc(m)}</div>`).join("")}</div></section>` : ""}`;
+    bP.style.visibility=""; bP.textContent="Cancelar"; bN.hidden=false; bN.textContent="Próximo"; bM.hidden=true; $("sum").innerHTML="<span>Etapa 1 de 2</span>";
+    return;
+  }
+  $("pBody").innerHTML = cancelBox + `<section class="card"><h2>Revise a equipe</h2>
+      <div class="pvgrid"><div><span class="hint">Data</span><b>${fmtD(a.dia)}</b></div><div><span class="hint">Equipe</span><b>Equipe ${num}</b></div>
+      <div><span class="hint">Período</span><b>${esc(a.periodo)}</b></div><div><span class="hint">Clima</span><b>${esc(a.clima)}</b></div><div><span class="hint">Condição de trabalho</span><b>${esc(a.cond)}</b></div></div></section>
+    <section class="card"><p class="hint" style="margin:0">Ao salvar, a equipe entra no painel do dia ${fmtD(a.dia)}.</p>
+      <div class="row"><button class="btn small ghost danger" data-c-cancelar>${edit?"Descartar alterações":"Descartar equipe"}</button></div></section>`;
+  bP.style.visibility=""; bP.textContent="Voltar"; bN.hidden=false; bN.textContent="Salvar equipe"; bM.hidden=true; $("sum").innerHTML="<span>Etapa 2 de 2</span>";
+}
+function salvarItemC(){
+  const C=campo(), a=C.atual, its=itensDia(a.dia), i=its.findIndex(x=>x.id===a.id);
+  if(i>=0) its[i]=a; else its.push(a);
+  C.dia=a.dia; C.atual=null; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0});
+  toast(i>=0 ? `Equipe ${i+1} atualizada.` : `Equipe ${its.length} salva no dia ${fmtD(a.dia)}.`);
+}
+const loteEntregue = () => {}; // reservado para o "Lançar o dia" (envio do dia por e-mail)
+document.addEventListener("click", ev=>{
+  if(!modoCampo()) return; const t=ev.target.closest("button"); if(!t || !t.closest("#vApont, #bar")) return;
+  const C=campo(), a=C.atual, ds=t.dataset;
+  if(t.id==="cNovo"){ C.atual=novoItem(C.dia); C.passo="periodo"; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); return; }
+  if(t.hasAttribute("data-c-hoje")){ C.dia=todayISO(); confRm=null; save(); renderCampo(); return; }
+  if(ds.cEdit){ const it=itensDia(C.dia).find(x=>x.id===ds.cEdit); if(it){ C.atual=JSON.parse(JSON.stringify(it)); C.passo="periodo"; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); } return; }
+  if(ds.cDel){ if(confRm!=="c:"+ds.cDel){ confRm="c:"+ds.cDel; renderCampo(); return; } C.dias[C.dia].itens=itensDia(C.dia).filter(x=>x.id!==ds.cDel); confRm=null; save(); renderCampo(); toast("Equipe excluída."); return; }
+  if(ds.cper || ds.ccl || ds.ccn){ a[ds.cper?"periodo":ds.ccl?"clima":"cond"]=ds.v; save(); renderCampo(); return; }
+  if(t.hasAttribute("data-c-cancelar")){ confRm="c:cancelar"; renderCampo(); window.scrollTo({top:0,behavior:"smooth"}); return; }
+  if(t.hasAttribute("data-c-descartar")){ C.atual=null; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); toast("Descartado."); return; }
+  if(t.hasAttribute("data-c-continuar")){ confRm=null; renderCampo(); return; }
+  if(t.id==="bPrev"){ if(C.passo==="revisao"){ C.passo="periodo"; save(); renderCampo(); } else { confRm="c:cancelar"; renderCampo(); } window.scrollTo({top:0,behavior:"smooth"}); return; }
+  if(t.id==="bNext"){
+    if(C.passo==="periodo"){ const e=issuesC(a); if(e.length){ C.mostrarErros=true; renderCampo(); const c=[...document.querySelectorAll("#pBody .issues")].pop(); c && c.scrollIntoView({behavior:"smooth",block:"center"}); toast(e.length===1?e[0]:`Faltam ${e.length} itens para continuar.`); return; }
+      C.passo="revisao"; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); }
+    else salvarItemC();
+    return; }
+  if(t.id==="bMail"){ toast("“Lançar o dia” ainda está em construção: por enquanto nada é enviado."); return; }
+});
+document.addEventListener("change", ev=>{ if(!modoCampo() || ev.target.id!=="cDiaTopo") return; const C=campo(), v=ev.target.value;
+  if(!v){ ev.target.value=C.dia; return; }
+  if(v>todayISO()){ ev.target.value=C.dia; toast("Não dá para lançar um dia futuro."); return; }
+  C.dia=v; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); toast(v===todayISO()?"Voltou para hoje.":`Lançando o dia ${fmtD(v)} (retroativo).`); });
 
 /* ---------- início ---------- */
 S.empresa = EMPRESA; // sem sessão válida, render() mostra a tela de login

@@ -341,16 +341,27 @@ async function entrar(){
     const j=await r.json();
     if(!j.ok){ err.textContent = j.erro ? j.erro.charAt(0).toUpperCase()+j.erro.slice(1)+"." : "Não deu certo."; return; }
     S.sessao={usuario:j.usuario, nivel:j.nivel, token:j.token, expira:j.expira}; S.empresa=EMPRESA; save();
-    $("lgSenha").value=""; tab="apont"; passo=2; render(); fetchCad(); window.scrollTo({top:0});
+    $("lgSenha").value=""; tab="apont"; passo=2; render(); fetchCad(); renovarPendencias(); syncCampo(); window.scrollTo({top:0});
   }catch(e){ err.textContent="Sem conexão com o servidor. O primeiro login precisa de internet."; }
   finally{ b.disabled=false; b.textContent="Entrar"; }
 }
 /* Sair: pergunta antes e apaga o que ainda não foi enviado neste aparelho */
 const diasNaoEnviados = () => Object.keys(S.dias).filter(k=>!(S.dias[k].envios||[]).length && temConteudo(S.dias[k])).map(k=>k.split("|")[1]).sort();
-function pedirSair(){
-  const pend=diasNaoEnviados(), C=S.campo||{}, nC=totalNaoLancado(), fila=(S.fila||[]).length, fotos=pend.reduce((a,d)=>a+((S.dias[EMPRESA+"|"+d]||{}).anexos||[]).length,0);
+async function pedirSair(){
+  if(modoCampo()){
+    await syncCampo(); // tenta subir o que falta antes de perguntar
+    const C=campo(), np=C.pend.length;
+    $("dlgSairTxt").innerHTML = (C.atual
+        ? `Você vai <b>perder só a equipe que estava sendo preenchida</b> (ainda não foi salva). <b>Não dá para desfazer.</b>`
+        : "Nada será perdido.")
+      + `<br><br>As equipes que você já salvou continuam guardadas` + (np
+        ? `: <b>${np===1?"1 alteração ainda não chegou":np+" alterações ainda não chegaram"} ao servidor</b> por falta de internet. Ela${np===1?"":"s"} fica${np===1?"":"m"} neste aparelho e sobe${np===1?"":"m"} sozinha${np===1?"":"s"} quando o sinal voltar, com o formulário aberto.`
+        : " no servidor. Quando entrar de novo, em qualquer aparelho, o histórico volta.");
+    $("bSairSim").textContent = C.atual ? "Sim, sair e descartar a equipe" : "Sim, sair";
+    $("dlgSair").hidden=false; $("bSairNao").focus(); return;
+  }
+  const pend=diasNaoEnviados(), fila=(S.fila||[]).length, fotos=pend.reduce((a,d)=>a+((S.dias[EMPRESA+"|"+d]||{}).anexos||[]).length,0);
   const partes=[];
-  if(nC) partes.push(nC===1 ? "1 equipe que ainda não foi lançada" : nC+" equipes que ainda não foram lançadas");
   if(pend.length) partes.push((pend.length===1?"o apontamento de "+fmtD(pend[0]):pend.length+" dias ("+pend.map(fmtD).join(", ")+")")+", com equipes, ordens, horários"+(fotos?" e "+fotos+" foto(s)":""));
   $("dlgSairTxt").innerHTML = (partes.length
       ? `Se você sair, <b>vai perder todo o progresso que ainda não foi enviado</b> neste aparelho: ${partes.join("; e ")}. <b>Não dá para desfazer.</b>`
@@ -362,12 +373,12 @@ function pedirSair(){
 }
 function fecharSair(){ $("dlgSair").hidden=true; }
 function confirmarSair(){
+  if(modoCampo()){ const C=campo(); C.atual=null; C.mostrarErros=false; confRm=null; fecharSair(); sair(); window.scrollTo({top:0}); toast("Você saiu. As equipes salvas continuam guardadas."); return; }
   Object.keys(S.dias).forEach(k=>{ const d=S.dias[k]; if((d.envios||[]).length) return;
     (d.anexos||[]).forEach(a=>{ idbDel("anexos",a.id); if(anxUrls[a.id]){ URL.revokeObjectURL(anxUrls[a.id]); delete anxUrls[a.id]; } });
     if(temConteudo(d) && ENVIO_URL && logado()) apagarRascunho(k.split("|")[0], k.split("|")[1]); // o rascunho no servidor também sai
     delete S.dias[k]; });
   clearTimeout(rascTimer); rascAviso=null; S.enc=""; S.esNovo=null; curDate=todayISO(); passo=2; trocaData=null; confLimpar=null; confRm=null;
-  if(S.campo){ S.campo.dias={}; S.campo.atual=null; S.campo.mostrarErros=false; S.campo.dia=""; }
   fecharSair(); sair(); window.scrollTo({top:0}); toast("Você saiu. O que não tinha sido enviado foi apagado.");
 }
 document.addEventListener("click", ev=>{ const id=ev.target.id;
@@ -935,7 +946,7 @@ function renderQ(){
   const n=(S.fila||[]).length; $("qBar").hidden = !n || tab==="admin";
   if(n){ const err=S.fila.find(x=>x.erro); $("qTxt").textContent = err ? `${n} envio(s) não aceitos pelo servidor (${err.erro}).` : `${n} envio${n>1?"s":""} guardado${n>1?"s":""} neste aparelho, aguardando internet.`; }
 }
-window.addEventListener("online", ()=>{ processQueue(false); enviarRascunho(); });
+window.addEventListener("online", ()=>{ processQueue(false); enviarRascunho(); syncCampo(); if(modoCampo()) buscarDia(campo().dia, true); });
 document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState==="visible"){ processQueue(false); if(tab==="apont" && S.empresa) verificarRascunho(true); } });
 
 /* ---------- fila também no IndexedDB, para o service worker enviar com o app fechado ---------- */
@@ -962,7 +973,8 @@ async function reconciliar(){
 async function garantirFilaNoIdb(){ if(!S.fila.length) return; const tem=new Set(((await idbAll("fila"))||[]).map(x=>x.id));
   for(const it of S.fila) if(!tem.has(it.id) && it.payload) await idbPut("fila", {...it, url:ENVIO_URL}); pedirEnvioEmSegundoPlano(); }
 try{ navigator.serviceWorker && navigator.serviceWorker.addEventListener("message", ev=>{ if(ev.data && ev.data.tipo==="fila") reconciliar(); }); }catch(e){}
-setInterval(()=>{ if(S.fila.length && navigator.onLine!==false) processQueue(false); }, 30000);
+setInterval(()=>{ if(S.fila.length && navigator.onLine!==false) processQueue(false); syncCampo(); }, 30000);
+document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState==="visible" && modoCampo()){ syncCampo(); buscarDia(campo().dia, true); } });
 
 /* plano B: e-mail do próprio aparelho (Outlook/.eml no computador, compartilhar no celular) */
 async function sendViaApp(){
@@ -1675,14 +1687,63 @@ document.addEventListener("keydown", ev=>{ if(ev.key==="Enter" && ev.target.id &
    A data no topo só escolhe o dia do painel (retroativo); não busca histórico no servidor. */
 const modoCampo = () => logado() && S.sessao.nivel==="campo";
 const PERIODOS_C = ["Manhã","Tarde"];
+// os dados do campo ficam separados por usuário (tablet compartilhado não mistura as pessoas)
 function campo(){
-  const C = S.campo ||= {};
-  C.dias ||= {}; C.passo ||= "periodo"; if(C.atual===undefined) C.atual=null;
+  const u=(S.sessao||{}).usuario||"?"; S.campoPor ||= {};
+  if(S.campo){ if(!S.campoPor[u]) S.campoPor[u]=S.campo; delete S.campo; } // versão anterior guardava num lugar só
+  const C = S.campoPor[u] ||= {};
+  C.dias ||= {}; C.pend ||= []; C.passo ||= "periodo"; if(C.atual===undefined) C.atual=null;
   if(!C.dia || C.dia>todayISO()) C.dia=todayISO();
+  if(!C.v2){ C.v2=true; Object.values(C.dias).forEach(x=>(x.itens||[]).forEach(it=>{ if(!it.sinc && !C.pend.some(o=>o.id===it.id)) C.pend.push({op:"salvar", id:it.id, item:semMarcas(it)}); })); }
   return C;
 }
+const semMarcas = it => ({id:it.id, dia:it.dia, periodo:it.periodo, clima:it.clima, cond:it.cond, criado:it.criado});
+/* ---------- cópia no servidor: cada salvar/excluir entra numa fila e sobe quando houver internet ---------- */
+function filaC(op){ const C=campo(); op.token=tok(); C.pend=C.pend.filter(x=>x.id!==op.id); C.pend.push(op); save(); syncCampo(); }
+let syncRodando=false;
+async function syncCampo(){
+  if(!ENVIO_URL || syncRodando) return;
+  const todos=Object.entries(S.campoPor||{}).filter(([,C])=>(C.pend||[]).length); if(!todos.length) return;
+  syncRodando=true; let mudou=false;
+  try{
+    fora: for(const [u,C] of todos){
+      for(const op of [...C.pend]){
+        const meu = logado() && S.sessao.usuario===u, t = meu ? tok() : op.token; // logado: usa a sessão atual; depois do Sair: a guardada na pendência
+        if(!t) continue;
+        let j;
+        try{ const r=await fetch(ENVIO_URL,{method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"},
+          body:JSON.stringify({chave:ENVIO_CHAVE, token:t, ...(op.op==="excluir" ? {acao:"equipeExcluir", id:op.id} : {acao:"equipeSalvar", item:op.item})})}); j=await r.json(); }
+        catch(e){ break fora; } // sem internet: tenta de novo depois
+        if(!j.ok){ if(j.erro==="sessão expirada"){ if(meu){ sessaoRecusada(j); break fora; } op.erro="entre de novo com o usuário "+u; } else op.erro=j.erro||"erro"; mudou=true; continue; }
+        C.pend=C.pend.filter(x=>x!==op); mudou=true; // chegou: a autorização guardada sai junto
+        if(op.op==="salvar" && !C.pend.some(x=>x.id===op.id)){ const it=((C.dias[op.item.dia]||{}).itens||[]).find(x=>x.id===op.id); if(it) it.sinc=true; }
+      }
+    }
+  } finally { syncRodando=false; }
+  if(mudou){ save(); if(modoCampo() && !campo().atual) renderCampo(); }
+}
+// ao entrar, as pendências do usuário passam a usar a sessão nova
+function renovarPendencias(){ if(!modoCampo()) return; const C=campo(); C.pend.forEach(op=>{ op.token=tok(); delete op.erro; }); save(); }
+// histórico do dia vem do servidor; o que ainda está na fila deste aparelho tem prioridade
+const buscaTentada={}; let buscaFalhou=false;
+async function buscarDia(d, forcar){
+  if(!modoCampo() || !ENVIO_URL) return; if(!forcar && buscaTentada[d] && Date.now()-buscaTentada[d]<30000) return; buscaTentada[d]=Date.now();
+  try{
+    const r=await fetch(ENVIO_URL,{method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify({chave:ENVIO_CHAVE, token:tok(), acao:"equipesDia", dia:d})});
+    const j=await r.json(); if(!j.ok){ sessaoRecusada(j); return; }
+    const C=campo(), pendIds=new Set(C.pend.map(x=>x.id)), excl=new Set(C.pend.filter(x=>x.op==="excluir").map(x=>x.id)), mapa=new Map();
+    (j.itens||[]).forEach(x=>{ if(!excl.has(x.id)) mapa.set(x.id, {...x, sinc:true}); });
+    itensDia(d).forEach(x=>{ if(pendIds.has(x.id) && !excl.has(x.id)) mapa.set(x.id, x); });
+    C.dias[d].itens=[...mapa.values()].sort((a,b)=>String(a.criado).localeCompare(String(b.criado)));
+    C.buscadoEm ||= {}; C.buscadoEm[d]=new Date().toISOString(); buscaFalhou=false; save();
+    if(!C.atual && C.dia===d) renderCampo();
+  }catch(e){ if(!buscaFalhou){ buscaFalhou=true; if(modoCampo() && !campo().atual) renderCampo(); } }
+}
+let pediuPersist=false;
+function protegerAparelho(){ if(pediuPersist) return; pediuPersist=true; try{ navigator.storage && navigator.storage.persist && navigator.storage.persist().catch(()=>{}); }catch(e){} }
+const instalado = () => { try{ return matchMedia("(display-mode: standalone)").matches || navigator.standalone===true; }catch(e){ return false; } };
+const situacaoEq = it => { const op=campo().pend.find(x=>x.id===it.id); return op ? (op.erro ? `<span class="chip err">Servidor recusou: ${esc(op.erro)}</span>` : '<span class="chip warn">Aguardando internet</span>') : it.sinc ? '<span class="chip ok">Salvo no servidor</span>' : ''; };
 const itensDia = d => { const D=campo().dias; D[d] ||= {itens:[]}; D[d].itens ||= []; return D[d].itens; };
-const totalNaoLancado = () => { const C=S.campo||{}; return Object.values(C.dias||{}).reduce((a,x)=>a+(x.itens||[]).length,0) + (C.atual?1:0); };
 const novoItem = dia => ({id:"eq-"+uid(), dia, criado:new Date().toISOString(), periodo:"", clima:"", cond:""});
 function issuesC(a){
   const out=[];
@@ -1701,14 +1762,17 @@ function renderCampo(){
   const bP=$("bPrev"), bN=$("bNext"), bM=$("bMail");
   const seg=(grp,opts,val)=>`<div class="seg" role="group">${opts.map(v=>`<button type="button" data-${grp}="1" data-v="${esc(v)}" aria-pressed="${val===v}">${esc(v)}</button>`).join("")}</div>`;
   if(p==="painel"){
+    protegerAparelho(); buscarDia(C.dia);
     const its=itensDia(C.dia), n=its.length, hoje=C.dia===todayISO(), dt=new Date(C.dia+"T12:00:00");
     $("pBody").innerHTML = `<section class="card"><h2>Dia ${hoje?'<span class="chip ok">Hoje</span>':'<span class="chip warn">Retroativo</span>'}</h2>
         <div style="font:700 1.25rem var(--f-display);text-transform:capitalize">${WD[dt.getDay()]}, ${fmtD(C.dia)}</div>
         ${hoje?"":`<div class="issue warn">Você está lançando um dia anterior. As equipes adicionadas aqui ficam com a data ${fmtD(C.dia)}.</div><div class="row"><button class="btn small" data-c-hoje>Voltar para hoje</button></div>`}
-        <p class="hint">Para lançar outro dia (retroativo), troque a data no topo da tela.</p></section>
+        <p class="hint">Para ver ou lançar outro dia (retroativo), troque a data no topo da tela.</p>
+        <p class="hint">${buscaFalhou ? "Sem internet: mostrando o que está neste aparelho." : (C.buscadoEm||{})[C.dia] ? "Histórico atualizado do servidor às "+hhmm(C.buscadoEm[C.dia])+"." : "Buscando o histórico no servidor…"}${C.pend.length?` · <b>${C.pend.length} alteração(ões) aguardando internet</b>`:""}</p>
+        ${instalado() ? "" : `<p class="hint">Para proteger os dados neste aparelho, instale o formulário: menu do navegador → <b>Adicionar à tela inicial</b>.</p>`}</section>
       <section class="card"><h2>Equipes do dia <span class="mono">${n}</span></h2>
       ${n ? its.map((it,i)=>`<div class="ordr"><div class="oh"><b style="font-family:var(--f-display)">Equipe ${i+1}</b><span><span class="chip info">${esc(it.periodo)}</span> <span class="hint mono">${hhmm(it.criado)}</span></span></div>
-        <span class="hint">Clima: <b>${esc(it.clima)}</b> · Condição: <b>${esc(it.cond)}</b></span>
+        <span class="hint">Clima: <b>${esc(it.clima)}</b> · Condição: <b>${esc(it.cond)}</b></span><span>${situacaoEq(it)}</span>
         <div class="row"><button class="btn small" data-c-edit="${it.id}">Editar</button><button class="btn small ghost danger" data-c-del="${it.id}">${confRm==="c:"+it.id?"Confirmar exclusão":"Excluir"}</button></div></div>`).join("")
         : `<div class="empty">Nenhuma equipe lançada neste dia ainda.</div>`}
       </section>
@@ -1739,7 +1803,8 @@ function renderCampo(){
 }
 function salvarItemC(){
   const C=campo(), a=C.atual, its=itensDia(a.dia), i=its.findIndex(x=>x.id===a.id);
-  if(i>=0) its[i]=a; else its.push(a);
+  a.sinc=false; if(i>=0) its[i]=a; else its.push(a);
+  filaC({op:"salvar", id:a.id, item:semMarcas(a)});
   C.dia=a.dia; C.atual=null; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0});
   toast(i>=0 ? `Equipe ${i+1} atualizada.` : `Equipe ${its.length} salva no dia ${fmtD(a.dia)}.`);
 }
@@ -1749,8 +1814,8 @@ document.addEventListener("click", ev=>{
   const C=campo(), a=C.atual, ds=t.dataset;
   if(t.id==="cNovo"){ C.atual=novoItem(C.dia); C.passo="periodo"; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); return; }
   if(t.hasAttribute("data-c-hoje")){ C.dia=todayISO(); confRm=null; save(); renderCampo(); return; }
-  if(ds.cEdit){ const it=itensDia(C.dia).find(x=>x.id===ds.cEdit); if(it){ C.atual=JSON.parse(JSON.stringify(it)); C.passo="periodo"; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); } return; }
-  if(ds.cDel){ if(confRm!=="c:"+ds.cDel){ confRm="c:"+ds.cDel; renderCampo(); return; } C.dias[C.dia].itens=itensDia(C.dia).filter(x=>x.id!==ds.cDel); confRm=null; save(); renderCampo(); toast("Equipe excluída."); return; }
+  if(ds.cEdit){ const it=itensDia(C.dia).find(x=>x.id===ds.cEdit); if(it){ C.atual=semMarcas(it); C.passo="periodo"; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); } return; }
+  if(ds.cDel){ if(confRm!=="c:"+ds.cDel){ confRm="c:"+ds.cDel; renderCampo(); return; } C.dias[C.dia].itens=itensDia(C.dia).filter(x=>x.id!==ds.cDel); confRm=null; filaC({op:"excluir", id:ds.cDel}); renderCampo(); toast("Equipe excluída."); return; }
   if(ds.cper || ds.ccl || ds.ccn){ a[ds.cper?"periodo":ds.ccl?"clima":"cond"]=ds.v; save(); renderCampo(); return; }
   if(t.hasAttribute("data-c-cancelar")){ confRm="c:cancelar"; renderCampo(); window.scrollTo({top:0,behavior:"smooth"}); return; }
   if(t.hasAttribute("data-c-descartar")){ C.atual=null; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); toast("Descartado."); return; }
@@ -1773,7 +1838,7 @@ S.empresa = EMPRESA; // sem sessão válida, render() mostra a tela de login
 render();
 fetchCad();
 reconciliar();
-setTimeout(()=>processQueue(false), 1500);
+setTimeout(()=>{ processQueue(false); syncCampo(); }, 1500); // pendências do campo sobem até na tela de login
 // funcionar sem internet: guarda a página no aparelho (só no site publicado)
 if("serviceWorker" in navigator && (location.protocol==="https:" && !/claude/.test(location.hostname) || location.hostname==="localhost")){ try{ navigator.serviceWorker.register("sw.js").catch(()=>{}); }catch(e){} }
 

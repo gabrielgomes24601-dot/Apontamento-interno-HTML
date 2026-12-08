@@ -40,7 +40,8 @@ const ABAS = {
   EMAILS_EMPRESAS: ['EMPRESA', 'E-MAILS (CÓPIA)'],
   RASCUNHOS: ['EMPRESA', 'DATA', 'APARELHO', 'ID DO APARELHO', 'ATUALIZADO', 'TELA', 'ARQUIVO'],
   EMPRESAS: ['EMPRESA', 'LINK (#)'],
-  FUNCIONARIOS: ['EMPRESA', 'COLABORADOR', 'MATRÍCULA']
+  FUNCIONARIOS: ['EMPRESA', 'COLABORADOR', 'MATRÍCULA'],
+  EQUIPES: ['ID', 'USUÁRIO', 'DIA', 'PERÍODO', 'CLIMA', 'CONDIÇÃO', 'REGISTRADO EM', 'ATUALIZADO EM', 'EXCLUÍDO']
 };
 
 /* ---------------- entradas ---------------- */
@@ -68,6 +69,11 @@ function doPost(e) {
   const soAnalista = () => resp({ ok: false, erro: 'só o analista pode fazer isso' });
 
   // rascunho do dia: para continuar o preenchimento em outro aparelho (sem as fotos)
+  // campo: cada equipe salva no aparelho é copiada para a aba EQUIPES (histórico de cada usuário)
+  if (p.acao === 'equipeSalvar') return comTrava_(() => equipeSalvar_(p.item || {}, s));
+  if (p.acao === 'equipeExcluir') return comTrava_(() => equipeExcluir_(p.id, s));
+  if (p.acao === 'equipesDia') return resp({ ok: true, itens: equipesDia_(p.dia, s) });
+
   if (p.acao === 'rascunho') return comTrava_(() => salvarRascunho_(p));
   if (p.acao === 'buscarRascunho') return resp({ ok: true, rascunho: buscarRascunho_(p.empresa, p.data) });
   if (p.acao === 'apagarRascunho') return comTrava_(() => { apagarRascunho_(p.empresa, p.data); return { ok: true }; });
@@ -302,6 +308,43 @@ function extrasDe_(empresa) {
     if (n.trim().toLowerCase() === alvo) lista.push.apply(lista, String(m[n]).split(/[,;\s]+/));
   }));
   return lista.filter(e => /@/.test(e)).join(',');
+}
+
+/* ---------------- campo: histórico das equipes (aba EQUIPES) ---------------- */
+
+function linhaEquipe_(aba, id) {
+  if (aba.getLastRow() < 2) return 0;
+  const ids = aba.getRange(2, 1, aba.getLastRow() - 1, 1).getDisplayValues();
+  for (let i = 0; i < ids.length; i++) if (ids[i][0] === id) return i + 2;
+  return 0;
+}
+
+function equipeSalvar_(it, s) {
+  if (!/^eq-[a-z0-9]+$/.test(String(it.id || '')) || !/^\d{4}-\d{2}-\d{2}$/.test(String(it.dia || ''))) return { ok: false, erro: 'equipe inválida' };
+  const aba = planilha_().getSheetByName('EQUIPES'), n = linhaEquipe_(aba, it.id);
+  if (n && aba.getRange(n, 2).getDisplayValue() !== s.usuario) return { ok: false, erro: 'equipe de outro usuário' };
+  const agora = new Date().toISOString();
+  const linha = [it.id, s.usuario, "'" + it.dia, it.periodo || '', it.clima || '', it.cond || '', "'" + (it.criado || agora), "'" + agora, ''];
+  if (n) aba.getRange(n, 1, 1, linha.length).setValues([linha]); else aba.appendRow(linha);
+  return { ok: true, atualizado: agora };
+}
+
+// excluir não apaga a linha: marca EXCLUÍDO = SIM (fica o rastro na planilha)
+function equipeExcluir_(id, s) {
+  const aba = planilha_().getSheetByName('EQUIPES'), n = linhaEquipe_(aba, String(id || ''));
+  if (!n) return { ok: true };
+  if (aba.getRange(n, 2).getDisplayValue() !== s.usuario) return { ok: false, erro: 'equipe de outro usuário' };
+  aba.getRange(n, 8, 1, 2).setValues([["'" + new Date().toISOString(), 'SIM']]);
+  return { ok: true };
+}
+
+// equipes do dia, só do próprio usuário
+function equipesDia_(dia, s) {
+  const aba = planilha_().getSheetByName('EQUIPES');
+  if (aba.getLastRow() < 2) return [];
+  return aba.getRange(2, 1, aba.getLastRow() - 1, 9).getDisplayValues()
+    .filter(r => r[1] === s.usuario && r[2] === String(dia || '') && r[8] !== 'SIM')
+    .map(r => ({ id: r[0], dia: r[2], periodo: r[3], clima: r[4], cond: r[5], criado: r[6] }));
 }
 
 /* ---------------- login e sessão ---------------- */

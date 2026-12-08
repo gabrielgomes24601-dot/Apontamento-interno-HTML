@@ -35,7 +35,7 @@ header.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background
 header.top::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:linear-gradient(90deg,var(--lins-azul) 0 82%,var(--lins-verde) 82% 100%)}
 .logoPlate{background:#ffffff;border-radius:8px;padding:14px 12px;display:flex;justify-content:center}
 .logoPlate img{width:280px;max-width:100%;height:auto;display:block}
-.brand{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .brand h1{font:700 1.3rem/1.15 var(--f-display);margin:0;letter-spacing:0;text-wrap:balance;color:var(--accent)}
 .brand .sub{font:500 .78rem var(--f-mono);color:var(--muted)}
 .tabs{display:flex;gap:4px;background:var(--sunk);border:1px solid var(--line);border-radius:999px;padding:3px}
@@ -163,6 +163,12 @@ textarea{resize:vertical;min-height:64px}
 .eqitem{display:grid;grid-template-columns:72px 1fr 1fr auto;gap:8px;align-items:end;padding:10px 0;border-top:1px solid var(--line,#e3e8ef)}.eqitem .eqnm{grid-column:1/-1;font-weight:600}.eqitem .eqtempo{grid-column:1/-1;margin:0}
 @media (max-width:420px){.eqitem{grid-template-columns:64px 1fr 1fr}.eqitem .btn{grid-column:1/-1}}
 .anxi input{min-height:34px;padding:4px 8px;font-size:.82rem;margin-top:4px}
+/* caixa de confirmação (Sair) */
+.modal{position:fixed;inset:0;z-index:30;background:rgba(8,14,30,.55);display:grid;place-items:center;padding:16px}
+.mbox{background:var(--surface);color:var(--ink);border-radius:var(--r);padding:18px;max-width:420px;width:100%;display:grid;gap:12px;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+.mbox h2{margin:0;font:700 1.1rem var(--f-display);color:var(--err)}
+.mbox p{margin:0;font-size:.92rem}
+.btn.perigo{background:var(--err);border-color:var(--err);color:#fff}
 @media (prefers-reduced-motion:no-preference){.person,.btn{transition:background .12s,border-color .12s}}
 </style>
 
@@ -170,6 +176,7 @@ textarea{resize:vertical;min-height:64px}
   <header class="top">
     <div class="brand">
       <h1 id="hTitle">Apontamento Interno</h1>
+      <button class="btn small ghost danger" id="bSairTopo" hidden>Sair</button>
     </div>
     <nav class="tabs" role="tablist">
       <button id="tabA" role="tab" aria-selected="true" data-tab="apont">Apontamento</button>
@@ -282,6 +289,13 @@ textarea{resize:vertical;min-height:64px}
   </div>
 </div>
 <div class="toast" id="toast" hidden></div>
+<div class="modal" id="dlgSair" hidden role="dialog" aria-modal="true" aria-labelledby="dlgSairT">
+  <div class="mbox">
+    <h2 id="dlgSairT">Sair do apontamento?</h2>
+    <p id="dlgSairTxt"></p>
+    <div class="row" style="justify-content:flex-end"><button class="btn" id="bSairNao">Cancelar</button><button class="btn perigo" id="bSairSim">Sim, sair</button></div>
+  </div>
+</div>
 
 <script src="rdo-assets.js"></script>
 <script>
@@ -329,6 +343,30 @@ async function entrar(){
   }catch(e){ err.textContent="Sem conexão com o servidor. O primeiro login precisa de internet."; }
   finally{ b.disabled=false; b.textContent="Entrar"; }
 }
+/* Sair: pergunta antes e apaga o que ainda não foi enviado neste aparelho */
+const diasNaoEnviados = () => Object.keys(S.dias).filter(k=>!(S.dias[k].envios||[]).length && temConteudo(S.dias[k])).map(k=>k.split("|")[1]).sort();
+function pedirSair(){
+  const pend=diasNaoEnviados(), fila=(S.fila||[]).length, fotos=pend.reduce((a,d)=>a+((S.dias[EMPRESA+"|"+d]||{}).anexos||[]).length,0);
+  $("dlgSairTxt").innerHTML = (pend.length
+      ? `Se você sair, <b>vai perder todo o progresso que ainda não foi enviado</b> neste aparelho: ${pend.length===1?"o apontamento de "+fmtD(pend[0]):pend.length+" dias ("+pend.map(fmtD).join(", ")+")"}, com equipes, ordens, horários${fotos?" e "+fotos+" foto(s)":""}. <b>Não dá para desfazer.</b>`
+      : "Não há nada pendente neste aparelho.")
+    + (fila ? `<br><br>${fila} envio(s) aguardando internet continuam guardados e saem sozinhos quando o sinal voltar.` : "")
+    + "<br><br>Os dias já enviados continuam na aba Enviados.";
+  $("bSairSim").textContent = pend.length ? "Sim, sair e perder o progresso" : "Sim, sair";
+  $("dlgSair").hidden=false; $("bSairNao").focus();
+}
+function fecharSair(){ $("dlgSair").hidden=true; }
+function confirmarSair(){
+  Object.keys(S.dias).forEach(k=>{ const d=S.dias[k]; if((d.envios||[]).length) return;
+    (d.anexos||[]).forEach(a=>{ idbDel("anexos",a.id); if(anxUrls[a.id]){ URL.revokeObjectURL(anxUrls[a.id]); delete anxUrls[a.id]; } });
+    if(temConteudo(d) && ENVIO_URL && logado()) apagarRascunho(k.split("|")[0], k.split("|")[1]); // o rascunho no servidor também sai
+    delete S.dias[k]; });
+  clearTimeout(rascTimer); rascAviso=null; S.enc=""; S.esNovo=null; curDate=todayISO(); passo=2; trocaData=null; confLimpar=null; confRm=null;
+  fecharSair(); sair(); window.scrollTo({top:0}); toast("Você saiu. O que não tinha sido enviado foi apagado.");
+}
+document.addEventListener("click", ev=>{ const id=ev.target.id;
+  if(id==="bSairTopo") pedirSair(); else if(id==="bSairNao" || id==="dlgSair") fecharSair(); else if(id==="bSairSim") confirmarSair(); });
+document.addEventListener("keydown", ev=>{ if(ev.key==="Escape" && !$("dlgSair").hidden) fecharSair(); });
 function sair(){ S.sessao=null; save(); ADM.setores=null; ADM.emailsEmp=null; tab="apont"; render(); }
 // o servidor recusou a sessão (expirou ou a senha mudou): volta para o login sem perder o que está no aparelho
 function sessaoRecusada(j){ if(j && j.erro==="sessão expirada"){ S.sessao=null; save(); render(); toast("Sua sessão expirou. Entre de novo."); return true; } return false; }
@@ -466,7 +504,7 @@ function render(){
   $("vPick").hidden = has; document.querySelector(".tabs").hidden = !has;
   $("vApont").hidden = !has || tab!=="apont"; $("vCad").hidden = !has || tab!=="cad"; $("vHist").hidden = !has || tab!=="hist";
   $("bar").hidden = !has || tab!=="apont";
-  $("hTitle").textContent = "Apontamento Interno";
+  $("hTitle").textContent = "Apontamento Interno"; $("bSairTopo").hidden = !has;
   if(!has){ renderPick(); return; }
   if(tab==="apont") renderApont(); else if(tab==="cad") renderCad(); else renderHist();
 }
@@ -604,7 +642,7 @@ document.addEventListener("click", ev=>{
     case "bAdmAddEmp": admAddEmp(); break;
     case "bAdmAddF": admAddF(); break;
     case "bQTry": processQueue(true); break;
-    case "bSwitch": sair(); break;
+    case "bSwitch": pedirSair(); break;
   }
 });
 document.addEventListener("change", ev=>{

@@ -12,7 +12,10 @@
  * Não coloque senha no GitHub (lá o código é público): no repositório fica 'TROQUE_AQUI'.
  */
 
-const DESTINO = 'pcm@linsagro.com.br';       // para onde vão os e-mails (vários: separe por vírgula)
+const DESTINO = 'pcm@linsagro.com.br';       // para onde vão os e-mails do fluxo antigo (analista)
+// Para onde vai o e-mail do "Lançar o dia" (campo). Troque SOMENTE aqui no Apps Script (o GitHub é público).
+// Vários e-mails: separe por vírgula. O e-mail sai da conta Google que implantou o script.
+const DESTINO_CAMPO = 'TROQUE_AQUI';
 const CHAVE = 'apont-interno-2026';           // igual à do formulário
 // Usuários do formulário. nivel 'analista' acessa a Área do administrador; 'campo' só faz apontamento.
 // Usuário com senha 'TROQUE_AQUI' não consegue entrar. Trocar a senha derruba as sessões abertas daquele usuário.
@@ -41,7 +44,8 @@ const ABAS = {
   RASCUNHOS: ['EMPRESA', 'DATA', 'APARELHO', 'ID DO APARELHO', 'ATUALIZADO', 'TELA', 'ARQUIVO'],
   EMPRESAS: ['EMPRESA', 'LINK (#)'],
   FUNCIONARIOS: ['EMPRESA', 'COLABORADOR', 'MATRÍCULA'],
-  EQUIPES: ['ID', 'USUÁRIO', 'DIA', 'PERÍODO', 'CLIMA', 'CONDIÇÃO', 'REGISTRADO EM', 'ATUALIZADO EM', 'EXCLUÍDO']
+  EQUIPES: ['ID', 'USUÁRIO', 'DIA', 'PERÍODO', 'CLIMA', 'CONDIÇÃO', 'REGISTRADO EM', 'ATUALIZADO EM', 'EXCLUÍDO'],
+  LANCAMENTOS: ['LANÇADO EM', 'USUÁRIO', 'DIA', 'EQUIPES', 'ENVIO Nº', 'ENVIADO PARA']
 };
 
 /* ---------------- entradas ---------------- */
@@ -72,7 +76,8 @@ function doPost(e) {
   // campo: cada equipe salva no aparelho é copiada para a aba EQUIPES (histórico de cada usuário)
   if (p.acao === 'equipeSalvar') return comTrava_(() => equipeSalvar_(p.item || {}, s));
   if (p.acao === 'equipeExcluir') return comTrava_(() => equipeExcluir_(p.id, s));
-  if (p.acao === 'equipesDia') return resp({ ok: true, itens: equipesDia_(p.dia, s) });
+  if (p.acao === 'equipesDia') return resp({ ok: true, itens: equipesDia_(p.dia, s), lancado: ultimoLancamento_(p.dia, s) });
+  if (p.acao === 'lancarDia') return comTrava_(() => lancarDia_(p, s));
 
   if (p.acao === 'rascunho') return comTrava_(() => salvarRascunho_(p));
   if (p.acao === 'buscarRascunho') return resp({ ok: true, rascunho: buscarRascunho_(p.empresa, p.data) });
@@ -339,6 +344,51 @@ function equipeExcluir_(id, s) {
 }
 
 // equipes do dia, só do próprio usuário
+/* ---------------- campo: "Lançar o dia" (e-mail com a tabela das equipes) ---------------- */
+
+function lancamentosDia_(dia, s) {
+  const aba = planilha_().getSheetByName('LANCAMENTOS');
+  if (aba.getLastRow() < 2) return [];
+  return aba.getRange(2, 1, aba.getLastRow() - 1, 6).getDisplayValues().filter(r => r[1] === s.usuario && r[2] === String(dia || ''));
+}
+function ultimoLancamento_(dia, s) {
+  const l = lancamentosDia_(dia, s); if (!l.length) return null;
+  const r = l[l.length - 1]; return { em: r[0], n: Number(r[3]), envio: Number(r[4]) };
+}
+const h_ = x => String(x == null ? '' : x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function lancarDia_(p, s) {
+  if (!/@/.test(DESTINO_CAMPO)) return { ok: false, erro: 'o e-mail de destino não foi configurado no Apps Script (DESTINO_CAMPO)' };
+  const dia = String(p.dia || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) return { ok: false, erro: 'dia inválido' };
+  const its = equipesDia_(dia, s).sort((a, b) => String(a.criado).localeCompare(String(b.criado)));
+  if (!its.length) return { ok: false, erro: 'nenhuma equipe salva neste dia' };
+  // o aparelho manda a lista de equipes que está vendo; se o servidor tiver outra, o e-mail sairia diferente
+  if (its.map(x => x.id).sort().join(',') !== (p.ids || []).slice().sort().join(',')) return { ok: false, erro: 'o servidor ainda não tem todas as equipes deste dia: tente de novo em instantes' };
+
+  const [y, m, d] = dia.split('-').map(Number), br = dia.split('-').reverse().join('/');
+  const sem = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'][new Date(Date.UTC(y, m - 1, d)).getUTCDay()];
+  const envio = lancamentosDia_(dia, s).length + 1, n = its.length;
+  const hora = iso => { const t = new Date(iso); return isNaN(t) ? '' : Utilities.formatDate(t, 'America/Sao_Paulo', 'HH:mm'); };
+  const assunto = 'APONTAMENTO INTERNO | ' + br + ' | ' + n + (n > 1 ? ' equipes' : ' equipe') + ' | ' + s.usuario + (envio > 1 ? ' | REENVIO ' + envio : '');
+  const cab = ['Equipe', 'Período', 'Clima', 'Condição de trabalho', 'Registrado às'];
+  const td = 'padding:6px 10px;border:1px solid #D6DCE6;font:13px Arial,sans-serif;color:#1C2230';
+  const html = '<div style="font:14px Arial,sans-serif;color:#1C2230">'
+    + '<p style="margin:0 0 4px;font-size:16px;color:#0032A0"><b>Apontamento Interno · ' + h_(br) + ' (' + h_(sem) + ')</b></p>'
+    + '<p style="margin:0 0 12px;color:#5E6878">Apontador: <b>' + h_(s.usuario) + '</b> · ' + n + (n > 1 ? ' equipes' : ' equipe')
+    + (envio > 1 ? ' · <b style="color:#a8231b">reenvio ' + envio + ' (substitui o anterior)</b>' : '') + '</p>'
+    + '<table style="border-collapse:collapse"><tr>' + cab.map(c => '<th style="' + td + ';background:#0032A0;color:#fff;text-align:left">' + h_(c) + '</th>').join('') + '</tr>'
+    + its.map((x, i) => '<tr' + (i % 2 ? ' style="background:#F6F8FB"' : '') + '><td style="' + td + '">Equipe ' + (i + 1) + '</td><td style="' + td + '">' + h_(x.periodo) + '</td><td style="' + td + '">' + h_(x.clima)
+      + '</td><td style="' + td + '">' + h_(x.cond) + '</td><td style="' + td + '">' + h_(hora(x.criado)) + '</td></tr>').join('')
+    + '</table><p style="margin:14px 0 0;font-size:12px;color:#5E6878">Enviado pelo formulário de Apontamento Interno.</p></div>';
+  const texto = 'Apontamento Interno · ' + br + ' (' + sem + ')\nApontador: ' + s.usuario + '\n\n'
+    + its.map((x, i) => 'Equipe ' + (i + 1) + ' · ' + x.periodo + ' · ' + x.clima + ' · ' + x.cond).join('\n');
+  MailApp.sendEmail({ to: DESTINO_CAMPO, subject: assunto, body: texto, htmlBody: html, name: 'Apontamento Interno' });
+  const agora = new Date().toISOString();
+  planilha_().getSheetByName('LANCAMENTOS').appendRow(["'" + agora, s.usuario, "'" + dia, n, envio, DESTINO_CAMPO]);
+  return { ok: true, n: n, envio: envio, em: agora };
+}
+
 function equipesDia_(dia, s) {
   const aba = planilha_().getSheetByName('EQUIPES');
   if (aba.getLastRow() < 2) return [];
@@ -448,4 +498,5 @@ function testarAutorizacao() {
   Logger.log('Planilha: ' + ss.getUrl());
   Logger.log('E-mails restantes hoje: ' + MailApp.getRemainingDailyQuota());
   Object.keys(USUARIOS).forEach(k => { if (USUARIOS[k].senha === 'TROQUE_AQUI') Logger.log('ATENÇÃO: troque a senha do usuário ' + k + ' em USUARIOS.'); });
+  if (!/@/.test(DESTINO_CAMPO)) Logger.log('ATENÇÃO: coloque o e-mail de destino em DESTINO_CAMPO.');
 }

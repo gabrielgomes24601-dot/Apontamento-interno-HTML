@@ -1735,7 +1735,7 @@ async function buscarDia(d, forcar){
     (j.itens||[]).forEach(x=>{ if(!excl.has(x.id)) mapa.set(x.id, {...x, sinc:true}); });
     itensDia(d).forEach(x=>{ if(pendIds.has(x.id) && !excl.has(x.id)) mapa.set(x.id, x); });
     C.dias[d].itens=[...mapa.values()].sort((a,b)=>String(a.criado).localeCompare(String(b.criado)));
-    C.buscadoEm ||= {}; C.buscadoEm[d]=new Date().toISOString(); buscaFalhou=false; save();
+    C.buscadoEm ||= {}; C.buscadoEm[d]=new Date().toISOString(); (C.lanc ||= {})[d]=j.lancado||null; buscaFalhou=false; save();
     if(!C.atual && C.dia===d) renderCampo();
   }catch(e){ if(!buscaFalhou){ buscaFalhou=true; if(modoCampo() && !campo().atual) renderCampo(); } }
 }
@@ -1763,9 +1763,13 @@ function renderCampo(){
   const seg=(grp,opts,val)=>`<div class="seg" role="group">${opts.map(v=>`<button type="button" data-${grp}="1" data-v="${esc(v)}" aria-pressed="${val===v}">${esc(v)}</button>`).join("")}</div>`;
   if(p==="painel"){
     protegerAparelho(); buscarDia(C.dia);
-    const its=itensDia(C.dia), n=its.length, hoje=C.dia===todayISO(), dt=new Date(C.dia+"T12:00:00");
-    $("pBody").innerHTML = `<section class="card"><h2>Dia ${hoje?'<span class="chip ok">Hoje</span>':'<span class="chip warn">Retroativo</span>'}</h2>
+    const its=itensDia(C.dia), n=its.length, hoje=C.dia===todayISO(), dt=new Date(C.dia+"T12:00:00"), lanc=(C.lanc||{})[C.dia], mudou=!!(lanc && ((C.lancMudou||{})[C.dia] || lanc.n!==n));
+    const lancBox = confRm==="c:lancar" ? `<div class="split"><b>Lançar o dia ${fmtD(C.dia)}?</b><span>Vai um e-mail com a tabela das ${n} equipe${n===1?"":"s"} deste dia${lanc?" (substitui o envio anterior)":""}.</span>
+      <div class="row"><button class="btn small primary" data-c-lancar-ok>Lançar</button><button class="btn small" data-c-continuar>Cancelar</button></div></div>` : "";
+    $("pBody").innerHTML = lancBox + `<section class="card"><h2>Dia ${hoje?'<span class="chip ok">Hoje</span>':'<span class="chip warn">Retroativo</span>'}</h2>
         <div style="font:700 1.25rem var(--f-display);text-transform:capitalize">${WD[dt.getDay()]}, ${fmtD(C.dia)}</div>
+        ${lanc ? `<div class="row"><span class="chip ok">Lançado ${fmtD((lanc.em||"").slice(0,10))===fmtD(C.dia)?"às "+hhmm(lanc.em):"em "+fmtD((lanc.em||"").slice(0,10))+" "+hhmm(lanc.em)} · ${lanc.n} equipe${lanc.n===1?"":"s"}${lanc.envio>1?" · "+lanc.envio+"º envio":""}</span></div>
+          ${mudou?`<div class="issue warn">As equipes mudaram depois do lançamento. Toque em <b>Lançar de novo</b> para o e-mail sair atualizado.</div>`:""}` : ""}
         ${hoje?"":`<div class="issue warn">Você está lançando um dia anterior. As equipes adicionadas aqui ficam com a data ${fmtD(C.dia)}.</div><div class="row"><button class="btn small" data-c-hoje>Voltar para hoje</button></div>`}
         <p class="hint">Para ver ou lançar outro dia (retroativo), troque a data no topo da tela.</p>
         <p class="hint">${buscaFalhou ? "Sem internet: mostrando o que está neste aparelho." : (C.buscadoEm||{})[C.dia] ? "Histórico atualizado do servidor às "+hhmm(C.buscadoEm[C.dia])+"." : "Buscando o histórico no servidor…"}${C.pend.length?` · <b>${C.pend.length} alteração(ões) aguardando internet</b>`:""}</p>
@@ -1777,7 +1781,7 @@ function renderCampo(){
         : `<div class="empty">Nenhuma equipe lançada neste dia ainda.</div>`}
       </section>
       <button class="btn primary" id="cNovo" style="min-height:56px;font-size:1.05rem;align-self:center;padding-inline:22px;border-radius:999px"><span aria-hidden="true" style="font-size:1.6rem;line-height:1;font-weight:400">+</span> Adicionar equipe</button>`;
-    bP.style.visibility="hidden"; bN.hidden=true; bM.hidden=false; if(!qRunning){ bM.textContent="Lançar o dia"; bM.disabled=false; }
+    bP.style.visibility="hidden"; bN.hidden=true; bM.hidden=false; if(!qRunning && !lancando){ bM.textContent = lanc ? "Lançar de novo" : "Lançar o dia"; bM.disabled=false; }
     $("sum").innerHTML = `<b>${n}</b> equipe${n===1?"":"s"}<br>no dia`;
     return;
   }
@@ -1804,18 +1808,35 @@ function renderCampo(){
 function salvarItemC(){
   const C=campo(), a=C.atual, its=itensDia(a.dia), i=its.findIndex(x=>x.id===a.id);
   a.sinc=false; if(i>=0) its[i]=a; else its.push(a);
-  filaC({op:"salvar", id:a.id, item:semMarcas(a)});
+  filaC({op:"salvar", id:a.id, item:semMarcas(a)}); if((C.lanc||{})[a.dia]) (C.lancMudou ||= {})[a.dia]=true;
   C.dia=a.dia; C.atual=null; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0});
   toast(i>=0 ? `Equipe ${i+1} atualizada.` : `Equipe ${its.length} salva no dia ${fmtD(a.dia)}.`);
 }
-const loteEntregue = () => {}; // reservado para o "Lançar o dia" (envio do dia por e-mail)
+const loteEntregue = () => {};
+/* "Lançar o dia": o servidor monta e envia o e-mail com a tabela das equipes (precisa de internet) */
+let lancando=false;
+async function lancarDia(){
+  const C=campo(), d=C.dia, its=itensDia(d), b=$("bMail"); confRm=null;
+  if(!its.length){ renderCampo(); toast("Nenhuma equipe neste dia para lançar."); return; }
+  lancando=true; b.disabled=true; b.textContent="Lançando…"; renderCampo();
+  try{
+    await syncCampo();
+    if(C.pend.length){ toast("Ainda há equipes aguardando internet. Quando elas chegarem ao servidor, dá para lançar."); return; }
+    const r=await fetch(ENVIO_URL,{method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify({chave:ENVIO_CHAVE, token:tok(), acao:"lancarDia", dia:d, ids:its.map(x=>x.id)})});
+    const j=await r.json();
+    if(!j.ok){ if(!sessaoRecusada(j)) toast("Não lançou: "+(j.erro||"erro")+"."); return; }
+    (C.lanc ||= {})[d]={em:j.em, n:j.n, envio:j.envio}; (C.lancMudou ||= {})[d]=false; save();
+    toast(`Dia ${fmtD(d)} lançado: e-mail enviado com ${j.n} equipe${j.n===1?"":"s"}.`);
+  }catch(e){ toast("Sem internet: o lançamento do dia precisa de conexão."); }
+  finally{ lancando=false; if(modoCampo()) renderCampo(); }
+}
 document.addEventListener("click", ev=>{
   if(!modoCampo()) return; const t=ev.target.closest("button"); if(!t || !t.closest("#vApont, #bar")) return;
   const C=campo(), a=C.atual, ds=t.dataset;
   if(t.id==="cNovo"){ C.atual=novoItem(C.dia); C.passo="periodo"; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); return; }
   if(t.hasAttribute("data-c-hoje")){ C.dia=todayISO(); confRm=null; save(); renderCampo(); return; }
   if(ds.cEdit){ const it=itensDia(C.dia).find(x=>x.id===ds.cEdit); if(it){ C.atual=semMarcas(it); C.passo="periodo"; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); } return; }
-  if(ds.cDel){ if(confRm!=="c:"+ds.cDel){ confRm="c:"+ds.cDel; renderCampo(); return; } C.dias[C.dia].itens=itensDia(C.dia).filter(x=>x.id!==ds.cDel); confRm=null; filaC({op:"excluir", id:ds.cDel}); renderCampo(); toast("Equipe excluída."); return; }
+  if(ds.cDel){ if(confRm!=="c:"+ds.cDel){ confRm="c:"+ds.cDel; renderCampo(); return; } C.dias[C.dia].itens=itensDia(C.dia).filter(x=>x.id!==ds.cDel); confRm=null; filaC({op:"excluir", id:ds.cDel}); if((C.lanc||{})[C.dia]) (C.lancMudou ||= {})[C.dia]=true; renderCampo(); toast("Equipe excluída."); return; }
   if(ds.cper || ds.ccl || ds.ccn){ a[ds.cper?"periodo":ds.ccl?"clima":"cond"]=ds.v; save(); renderCampo(); return; }
   if(t.hasAttribute("data-c-cancelar")){ confRm="c:cancelar"; renderCampo(); window.scrollTo({top:0,behavior:"smooth"}); return; }
   if(t.hasAttribute("data-c-descartar")){ C.atual=null; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); toast("Descartado."); return; }
@@ -1826,7 +1847,8 @@ document.addEventListener("click", ev=>{
       C.passo="revisao"; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); }
     else salvarItemC();
     return; }
-  if(t.id==="bMail"){ toast("“Lançar o dia” ainda está em construção: por enquanto nada é enviado."); return; }
+  if(t.hasAttribute("data-c-lancar-ok")){ lancarDia(); return; }
+  if(t.id==="bMail"){ if(lancando) return; if(!itensDia(C.dia).length){ toast("Nenhuma equipe neste dia para lançar."); return; } confRm="c:lancar"; renderCampo(); window.scrollTo({top:0,behavior:"smooth"}); return; }
 });
 document.addEventListener("change", ev=>{ if(!modoCampo() || ev.target.id!=="cDiaTopo") return; const C=campo(), v=ev.target.value;
   if(!v){ ev.target.value=C.dia; return; }

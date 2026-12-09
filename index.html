@@ -1714,6 +1714,8 @@ const JANELA = {"Manhã":["07:00","12:00"], "Tarde":["12:00","18:00"]};
 const minH = s => { const m=/^(\d{2}):(\d{2})$/.exec(s||""); return m ? (+m[1])*60+(+m[2]) : null; };
 const durH = o => { const a=minH(o.ini), b=minH(o.fim); return a!=null && b!=null && b>a ? b-a : 0; };
 const horTxt = o => o.ini && o.fim ? `${o.ini}–${o.fim}` : "sem horário";
+// as ordens usam o período escolhido na tela anterior; se o período mudou, horário fora da janela nova volta para a janela inteira
+function alinharPeriodo(a){ (a.ordens||[]).forEach(o=>{ if(o.periodo!==a.periodo){ o.periodo=a.periodo; if(!horOk(o) && JANELA[a.periodo]) [o.ini,o.fim]=JANELA[a.periodo]; } }); }
 const novaOrdemC = per => ({k:uid(), ct:"", ordem:"", periodo:per||"", ini:(JANELA[per]||[])[0]||"", fim:(JANELA[per]||[])[1]||"", pessoas:[], obs:""});
 // a ordem tem horário válido dentro da janela do período?
 const horOk = o => { const j=JANELA[o.periodo], a=minH(o.ini), b=minH(o.fim); return !!j && a!=null && b!=null && a<b && a>=minH(j[0]) && b<=minH(j[1]); };
@@ -1849,6 +1851,7 @@ function renderCampo(){
   if(p==="ordens"){
     garantirCad();
     if(!a.ordens.length) a.ordens.push(novaOrdemC(a.periodo));
+    alinharPeriodo(a);
     const e=issuesO(a);
     const segK=(grp,k,opts,val)=>`<div class="seg" role="group">${opts.map(v=>`<button type="button" data-${grp}="${k}" data-v="${esc(v)}" aria-pressed="${val===v}">${esc(v)}</button>`).join("")}</div>`;
     const blocos=a.ordens.map((o,i)=>{
@@ -1861,10 +1864,9 @@ function renderCampo(){
       return `<section class="card" data-ordem="${o.k}"><h2><span>Ordem ${i+1}</span>${a.ordens.length>1?`<button type="button" class="btn small ghost danger" data-crmord="${o.k}">${confRm==="o:"+o.k?"Confirmar remoção":"Remover ordem"}</button>`:""}</h2>
         <div class="per"><span class="pl">CT</span>${segK("cct",o.k,CTS,o.ct)}</div>
         <label class="f">Nº da ordem<input data-cord="${o.k}" value="${esc(o.ordem)}" inputmode="numeric" maxlength="8" placeholder="8 dígitos" class="mono" autocomplete="off"></label>
-        <div class="per"><span class="pl">Período</span>${segK("cpo",o.k,PERIODOS_C,o.periodo)}</div>
-        ${o.periodo ? `<div class="grid" style="grid-template-columns:1fr 1fr"><label class="f">Início<input type="time" step="60" data-cini="${o.k}" value="${esc(o.ini)}" min="${JANELA[o.periodo][0]}" max="${JANELA[o.periodo][1]}"></label>
+        ${o.periodo ? `<span class="pl" style="font:600 .78rem var(--f-display);text-transform:uppercase;letter-spacing:.04em;color:var(--muted)">Horário · ${o.periodo}</span><div class="grid" style="grid-template-columns:1fr 1fr"><label class="f">Início<input type="time" step="60" data-cini="${o.k}" value="${esc(o.ini)}" min="${JANELA[o.periodo][0]}" max="${JANELA[o.periodo][1]}"></label>
           <label class="f">Fim<input type="time" step="60" data-cfim="${o.k}" value="${esc(o.fim)}" min="${JANELA[o.periodo][0]}" max="${JANELA[o.periodo][1]}"></label></div>
-          <span class="hint">${o.periodo}: das ${JANELA[o.periodo][0]} às ${JANELA[o.periodo][1]}${durH(o)?` · <b>${durTxt(durH(o))}</b>`:""}</span>` : ""}
+          <span class="hint">${o.periodo} (escolhido na tela anterior): das ${JANELA[o.periodo][0]} às ${JANELA[o.periodo][1]}${durH(o)?` · <b>${durTxt(durH(o))}</b>`:""}</span>` : ""}
         <div class="per"><span class="pl">Equipe${o.ct?" · "+o.ct:""}</span>${lista}</div>
         <label class="f">Observação (opcional)<textarea data-cobs="${o.k}" rows="2" placeholder="Ex.: aguardando peça do almoxarifado">${esc(o.obs)}</textarea></label></section>`; }).join("");
     $("pBody").innerHTML = cancelBox + `<p class="hint" style="margin:0"><b>${edit?"Editando":"Nova"} · Equipe ${num}</b> · ${fmtD(a.dia)}</p>` + blocos
@@ -1883,6 +1885,7 @@ function renderCampo(){
   bP.style.visibility=""; bP.textContent="Voltar"; bN.hidden=false; bN.textContent="Salvar equipe"; bM.hidden=true; $("sum").innerHTML="<span>Etapa 3 de 3</span>";
 }
 function salvarItemC(){
+  alinharPeriodo(campo().atual);
   const C=campo(), a=C.atual, its=itensDia(a.dia), i=its.findIndex(x=>x.id===a.id);
   a.sinc=false; if(i>=0) its[i]=a; else its.push(a);
   filaC({op:"salvar", id:a.id, item:semMarcas(a)}); if((C.lanc||{})[a.dia]) (C.lancMudou ||= {})[a.dia]=true;

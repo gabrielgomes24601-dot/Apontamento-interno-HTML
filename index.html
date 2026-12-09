@@ -458,7 +458,7 @@ async function fetchCad(){
   try{
     const r = await fetch(`${ENVIO_URL}?acao=cadastro&chave=${encodeURIComponent(ENVIO_CHAVE)}&token=${encodeURIComponent(tok())}`);
     const j = await r.json();
-    if(j.ok && ((j.empresas||[]).length || Object.keys(j.funcionarios||{}).length)){ CAD={empresas:(j.empresas||[]).length?j.empresas:cadFromBase().empresas, funcionarios:j.funcionarios||{}}; cacheCad(); cadOrigem="atualizado agora"; if(tab!=="admin") render(); }
+    if(j.ok && ((j.empresas||[]).length || Object.keys(j.funcionarios||{}).length)){ CAD={empresas:(j.empresas||[]).length?j.empresas:cadFromBase().empresas, funcionarios:j.funcionarios||{}, ordens:j.ordens||CAD.ordens||[]}; cacheCad(); cadOrigem="atualizado agora"; if(tab!=="admin") render(); }
   }catch(e){ cadOrigem = cadOrigem==="padrão" ? "sem internet · usando a lista padrão" : "sem internet · lista "+cadOrigem; if(!S.empresa && tab!=="admin") renderPick(); }
 }
 function funcs(){ return [...(CAD.funcionarios[S.empresa]||[])].sort((a,b)=>a.nome.localeCompare(b.nome,"pt")); }
@@ -571,13 +571,13 @@ async function admLogin(){
 }
 async function fetchCadFresh(){
   try{ const r=await fetch(`${ENVIO_URL}?acao=cadastro&chave=${encodeURIComponent(ENVIO_CHAVE)}&token=${encodeURIComponent(tok())}`); const j=await r.json();
-    if(j.ok && ((j.empresas||[]).length || Object.keys(j.funcionarios||{}).length)){ CAD={empresas:(j.empresas||[]).length?j.empresas:cadFromBase().empresas, funcionarios:j.funcionarios||{}}; cacheCad(); cadOrigem="atualizado agora"; }
+    if(j.ok && ((j.empresas||[]).length || Object.keys(j.funcionarios||{}).length)){ CAD={empresas:(j.empresas||[]).length?j.empresas:cadFromBase().empresas, funcionarios:j.funcionarios||{}, ordens:j.ordens||CAD.ordens||[]}; cacheCad(); cadOrigem="atualizado agora"; }
     else if(j.ok){ ADM.vazio=true; } // servidor ainda sem cadastro: o primeiro "salvar" envia a lista atual
   }catch(e){}
 }
 async function admSave(msg){
   const el=$("admSave"); el.innerHTML=`<span class="chip info">Salvando…</span>`;
-  try{ const j=await admPost({acao:"salvarCadastro", cadastro:CAD});
+  try{ const j=await admPost({acao:"salvarCadastro", cadastro:{empresas:CAD.empresas, funcionarios:CAD.funcionarios}});
     if(j.ok){ cacheCad(); cadOrigem="atualizado agora"; el.innerHTML=`<span class="chip ok">Salvo no servidor</span>`; if(msg) toast(msg); }
     else { el.innerHTML=`<span class="chip err">Não salvou</span>`; toast("O servidor recusou: "+(j.erro||"erro"));  }
   }catch(e){ el.innerHTML=`<span class="chip err">Sem internet · não salvou</span>`; toast("Sem internet. A alteração não foi salva no servidor."); }
@@ -1705,7 +1705,7 @@ function campo(){
   return C;
 }
 const semMarcas = it => ({id:it.id, dia:it.dia, periodo:it.periodo, clima:it.clima, cond:it.cond, criado:it.criado,
-  ordens:(it.ordens||[]).map(o=>({k:o.k||uid(), ct:o.ct||"", ordem:o.ordem||"", periodo:o.periodo||"", ini:o.ini||"", fim:o.fim||"", pct:o.pct==null||o.pct===""?null:Number(o.pct), pessoas:(o.pessoas||[]).map(p=>({nome:p.nome, mat:p.mat||"", ct:p.ct||o.ct||"", ctb:p.ctb||""})), obs:o.obs||""}))});
+  ordens:(it.ordens||[]).map(o=>({k:o.k||uid(), ct:o.ct||"", ordem:o.ordem||"", periodo:o.periodo||"", ini:o.ini||"", fim:o.fim||"", pct:o.pct==null||o.pct===""?null:Number(o.pct), pessoas:(o.pessoas||[]).map(p=>({nome:p.nome, mat:p.mat||"", ct:p.ct||o.ct||"", ctb:p.ctb||""})), obs:o.obs||"", desc:o.desc||"", area:o.area||"", sub:o.sub||""}))});
 /* ---------- ordens de cada equipe: CT, nº da ordem, período, pessoas (da aba FUNCIONARIOS, filtradas pelo CT) e observação ---------- */
 const CTS = ["CAL","MEC","INS","AUT","ELE"];
 const funcsCT = ct => { const out=[]; Object.entries(CAD.funcionarios||{}).forEach(([k,v])=>{ if(String(k).trim().toUpperCase()===ct) (v||[]).forEach(f=>out.push(f)); }); return out.sort((a,b)=>a.nome.localeCompare(b.nome,"pt")); };
@@ -1728,7 +1728,7 @@ function resultadosHTML(a, q){
   if(q.length<2) return `<p class="hint">Digite pelo menos 2 letras do nome ou da matrícula.</p>`;
   const r=buscarFuncs(q, new Set(a.pessoas.map(idP)));
   return r.length ? `<div style="display:grid;gap:6px">${r.map(f=>`<button type="button" class="btn small" data-eadd="${esc(idP(f))}" style="justify-content:flex-start;text-align:left;width:100%;white-space:normal"><span aria-hidden="true" style="font-size:1.1rem;color:var(--accent)">+</span> ${esc(rotC(f))}</button>`).join("")}</div>`
-    : `<p class="hint">Ninguém encontrado com “${esc(q)}”.</p>`;
+    : (buscarFuncs(q, new Set()).length ? `<p class="hint">Quem tem “${esc(q)}” já está na equipe.</p>` : `<p class="hint">Ninguém encontrado com “${esc(q)}”.</p>`);
 }
 // janelas de horário de cada período
 const JANELA = {"Manhã":["07:00","12:00"], "Tarde":["12:00","18:00"]};
@@ -1737,6 +1737,30 @@ const durH = o => { const a=minH(o.ini), b=minH(o.fim); return a!=null && b!=nul
 const horTxt = o => o.ini && o.fim ? `${o.ini}–${o.fim}` : "sem horário";
 // as ordens usam o período escolhido na tela anterior; se o período mudou, horário fora da janela nova volta para a janela inteira
 function alinharPeriodo(a){ (a.ordens||[]).forEach(o=>{ if(o.periodo!==a.periodo){ o.periodo=a.periodo; if(!horOk(o) && JANELA[a.periodo]) [o.ini,o.fim]=JANELA[a.periodo]; } }); }
+/* ---------- lista de ordens (aba ORDENS: Ordem, Descrição, Área, Sub-área) ---------- */
+let mapaOrd=null, mapaOrdDe=null;
+const listaOrd = () => CAD.ordens || [];
+function achaOrdem(n){ if(mapaOrdDe!==CAD.ordens){ mapaOrd=new Map(listaOrd().map(x=>[x.ordem,x])); mapaOrdDe=CAD.ordens; } return mapaOrd.get(String(n||"")); }
+const temLista = () => listaOrd().length>0;
+const foraDaLista = o => !!o.ordem && temLista() && !achaOrdem(o.ordem); // nota nova: observação obrigatória
+function buscarOrdens(q){ const t=semAc(q).split(/\s+/).filter(Boolean); if(!t.length) return [];
+  return listaOrd().filter(x=>{ const alvo=semAc([x.ordem,x.desc,x.area,x.sub].join(" ")); return t.every(w=>alvo.includes(w)); }).slice(0,6); }
+// o que mostrar embaixo do campo da ordem: sugestões enquanto digita, e a descrição depois de escolhida
+function sugOrdemHTML(o){
+  const q=String(o.busca??"").trim(); if(!q || q===o.ordem) return "";
+  if(!temLista()) return `<p class="hint">A lista de ordens ainda não chegou neste aparelho (precisa de internet uma vez). Digite o número com 8 dígitos.</p>`;
+  const r=buscarOrdens(q);
+  return r.length ? `<div style="display:grid;gap:6px">${r.map(x=>`<button type="button" class="btn small" data-csel="${o.k}" data-v="${esc(x.ordem)}" style="justify-content:flex-start;text-align:left;width:100%;white-space:normal"><b class="mono">${esc(x.ordem)}</b>&nbsp;- ${esc(x.desc)}</button>`).join("")}</div>`
+    : (/^\d{8}$/.test(q) ? "" : `<p class="hint">Nenhuma ordem da lista com “${esc(q)}”. Se for nota nova, digite o número com 8 dígitos.</p>`);
+}
+function infoOrdemHTML(o){
+  if(!o.ordem) return "";
+  const x=achaOrdem(o.ordem);
+  if(x) return `<div class="ordinfo"><b>${esc(x.desc||"(sem descrição)")}</b><span class="hint">${esc([x.area,x.sub].filter(Boolean).join(" · "))}</span></div>`;
+  if(!temLista()) return "";
+  return `<div class="issue warn">A ordem <b class="mono">${esc(o.ordem)}</b> não está na lista de ordens (pode ser uma nota nova). <b>A observação é obrigatória.</b></div>`;
+}
+const marcarLista = o => { const x=achaOrdem(o.ordem); o.desc=x?x.desc:""; o.area=x?x.area:""; o.sub=x?x.sub:""; };
 const novaOrdemC = per => ({k:uid(), ct:"", ordem:"", periodo:per||"", ini:(JANELA[per]||[])[0]||"", fim:(JANELA[per]||[])[1]||"", pct:null, pessoas:[], obs:""});
 // nova ordem começa onde a última terminou (a equipe é a mesma), se couber na janela
 function proximaOrdem(a){ const o=novaOrdemC(a.periodo), ult=a.ordens[a.ordens.length-1], j=JANELA[a.periodo];
@@ -1759,7 +1783,8 @@ function issuesO(a){
   if(!a.pessoas.length) out.push("Equipe: adicione pelo menos uma pessoa (busque pelo nome ou pela matrícula).");
   if(!os.length) out.push("Adicione pelo menos uma ordem.");
   os.forEach((o,i)=>{ const n=`Ordem ${i+1}`;
-    if(!/^\d{8}$/.test(o.ordem||"")) out.push(`${n}: o número da ordem precisa ter 8 dígitos.`);
+    if(!/^\d{8}$/.test(o.ordem||"")) out.push(`${n}: escolha a ordem na lista ou digite o número com 8 dígitos.`);
+    else if(foraDaLista(o) && (o.obs||"").trim().length<5) out.push(`${n}: a ordem ${o.ordem} não está na lista; escreva na observação o que é (ex.: nota nova aberta hoje).`);
     if(!o.periodo) out.push(`${n}: escolha o período na tela anterior.`);
     else if(!o.ini || !o.fim) out.push(`${n}: preencha o início e o fim.`);
     else if(minH(o.ini)>=minH(o.fim)) out.push(`${n}: o fim tem que ser depois do início.`);
@@ -1770,7 +1795,7 @@ function issuesO(a){
 }
 const resumoOrdens = it => (it.ordens||[]).length
   ? `<span class="hint">Equipe · ${((it.ordens[0]||{}).pessoas||[]).length} pessoa${((it.ordens[0]||{}).pessoas||[]).length===1?"":"s"}: ${((it.ordens[0]||{}).pessoas||[]).map(p=>esc(rotC(p))).join(", ")}</span>`
-    + (it.ordens||[]).map(o=>`<span class="hint"><b class="mono">${esc(o.ordem)}</b> · <span class="mono">${esc(horTxt(o))}</span>${o.pct!=null?` · <b>${o.pct}%</b>`:""}${o.obs?" · obs.":""}</span>`).join("")
+    + (it.ordens||[]).map(o=>`<span class="hint"><b class="mono">${esc(o.ordem)}</b>${o.desc||(achaOrdem(o.ordem)||{}).desc?" "+esc(o.desc||achaOrdem(o.ordem).desc):""} · <span class="mono">${esc(horTxt(o))}</span>${o.pct!=null?` · <b>${o.pct}%</b>`:""}${o.obs?" · obs.":""}</span>`).join("")
     + ((it.ordens||[]).some(o=>o.pct==null) ? `<span class="chip warn" style="white-space:normal">Ordem sem % de conclusão: toque em Editar</span>` : "")
     + ((it.ordens||[]).some(o=>!o.ini||!o.fim) ? `<span class="chip warn" style="white-space:normal">Ordem sem horário: toque em Editar</span>` : "")
   : `<span class="chip warn" style="white-space:normal">Sem ordem: toque em Editar</span>`;
@@ -1890,14 +1915,15 @@ function renderCampo(){
       <p class="hint" style="margin:0">A mesma equipe vale para todas as ordens abaixo.</p></section>`;
     const blocos=a.ordens.map((o,i)=>{ const c=conflitos(a,i), j=JANELA[o.periodo];
       return `<section class="card" data-ordem="${o.k}"${c.length?' style="border-color:var(--err)"':""}><h2><span>Ordem ${i+1}</span>${a.ordens.length>1?`<button type="button" class="btn small ghost danger" data-crmord="${o.k}">${confRm==="o:"+o.k?"Confirmar remoção":"Remover ordem"}</button>`:""}</h2>
-        <label class="f">Nº da ordem<input data-cord="${o.k}" value="${esc(o.ordem)}" inputmode="numeric" maxlength="8" placeholder="8 dígitos" class="mono" autocomplete="off"></label>
+        <label class="f">Ordem (número ou descrição)<input data-cord="${o.k}" value="${esc(o.busca??o.ordem)}" placeholder="Ex.: 40512345 ou rolamento" autocomplete="off" spellcheck="false" enterkeyhint="search"></label>
+        <div data-csug="${o.k}">${sugOrdemHTML(o)}</div><div data-cinfo="${o.k}">${infoOrdemHTML(o)}</div>
         ${j ? `<div class="grid" style="grid-template-columns:1fr 1fr"><label class="f">Início<input type="time" step="60" data-cini="${o.k}" value="${esc(o.ini)}" min="${j[0]}" max="${j[1]}"></label>
           <label class="f">Fim<input type="time" step="60" data-cfim="${o.k}" value="${esc(o.fim)}" min="${j[0]}" max="${j[1]}"></label></div>
           <span class="hint">${o.periodo} (escolhido na tela anterior): das ${j[0]} às ${j[1]}${durH(o)?` · <b>${durTxt(durH(o))}</b>`:""}${c.length?` · <b style="color:var(--err)">bate com a ordem ${c.join(", ")}</b>`:""}</span>` : ""}
         <div class="per"><span class="pl">% de conclusão da ordem</span>
           <div class="av${o.pct==null?" unset":""}"><input type="range" min="0" max="100" step="5" value="${o.pct??0}" data-cpct="${o.k}" aria-label="Percentual de conclusão da ordem ${i+1}"><span class="pct">${o.pct==null?"informe":o.pct+"%"}</span></div>
           <span class="hint">Arraste até o total já realizado da ordem (não só o de hoje).</span></div>
-        <label class="f">Observação (opcional)<textarea data-cobs="${o.k}" rows="2" placeholder="Ex.: aguardando peça do almoxarifado">${esc(o.obs)}</textarea></label></section>`; }).join("");
+        <label class="f"><span data-cobsl="${o.k}">${foraDaLista(o)?'Observação <b style="color:var(--err)">(obrigatória: ordem fora da lista)</b>':"Observação (opcional)"}</span><textarea data-cobs="${o.k}" rows="2" placeholder="${foraDaLista(o)?"Ex.: nota nova aberta hoje para…":"Ex.: aguardando peça do almoxarifado"}">${esc(o.obs)}</textarea></label></section>`; }).join("");
     $("pBody").innerHTML = cancelBox + equipeHTML + blocos
       + `<button type="button" class="btn" id="cAddOrd" style="min-height:52px;border-style:dashed"><span aria-hidden="true" style="font-size:1.4rem;line-height:1">+</span> Adicionar outra ordem</button>`
       + (C.mostrarErros && e.length ? `<section class="card"><h2>Falta para continuar</h2><div class="issues">${e.map(m=>`<div class="issue err">${esc(m)}</div>`).join("")}</div></section>` : "");
@@ -1908,14 +1934,14 @@ function renderCampo(){
       <div class="pvgrid"><div><span class="hint">Data</span><b>${fmtD(a.dia)}</b></div><div><span class="hint">Equipe</span><b>Equipe ${num}</b></div>
       <div><span class="hint">Período</span><b>${esc(a.periodo)}</b></div><div><span class="hint">Clima</span><b>${esc(a.clima)}</b></div><div><span class="hint">Condição de trabalho</span><b>${esc(a.cond)}</b></div></div>
       <div class="pvord"><b>Equipe (${equipeDe(a).pessoas.length})</b><br><span class="hint">${a.pessoas.map(p=>esc(rotC(p))).join("<br>")}</span></div>
-      ${a.ordens.map((o,i)=>`<div class="pvord"><b>Ordem ${i+1} · <span class="mono">${esc(o.ordem)}</span></b> <span class="chip info">${esc(o.periodo)} ${esc(horTxt(o))}</span> <span class="chip ok">${o.pct??"—"}%</span>
+      ${a.ordens.map((o,i)=>`<div class="pvord"><b>Ordem ${i+1} · <span class="mono">${esc(o.ordem)}</span></b>${o.desc||achaOrdem(o.ordem)?`<br><span class="hint">${esc(o.desc||achaOrdem(o.ordem).desc)}</span><br>`:foraDaLista(o)?` <span class="chip warn">fora da lista</span> `:""} <span class="chip info">${esc(o.periodo)} ${esc(horTxt(o))}</span> <span class="chip ok">${o.pct??"—"}%</span>
         ${o.pct!=null?`<div class="pvbar"><span style="width:${o.pct}%"></span></div>`:""}${o.obs?`<span class="hint">Obs.: ${esc(o.obs)}</span>`:""}</div>`).join("")}</section>
     <section class="card"><p class="hint" style="margin:0">Ao salvar, a equipe entra no painel do dia ${fmtD(a.dia)}.</p>
       <div class="row"><button class="btn small ghost danger" data-c-cancelar>${edit?"Descartar alterações":"Descartar equipe"}</button></div></section>`;
   bP.style.visibility=""; bP.textContent="Voltar"; bN.hidden=false; bN.textContent="Salvar equipe"; bM.hidden=true; $("sum").innerHTML="<span>Etapa 3 de 3</span>";
 }
 function salvarItemC(){
-  alinharPeriodo(campo().atual); espalharEquipe(campo().atual);
+  alinharPeriodo(campo().atual); espalharEquipe(campo().atual); campo().atual.ordens.forEach(o=>{ marcarLista(o); delete o.busca; });
   const C=campo(), a=C.atual, its=itensDia(a.dia), i=its.findIndex(x=>x.id===a.id);
   a.sinc=false; if(i>=0) its[i]=a; else its.push(a);
   filaC({op:"salvar", id:a.id, item:semMarcas(a)}); if((C.lanc||{})[a.dia]) (C.lancMudou ||= {})[a.dia]=true;
@@ -1958,6 +1984,7 @@ document.addEventListener("click", ev=>{
   if(ds.cper || ds.ccl || ds.ccn){ a[ds.cper?"periodo":ds.ccl?"clima":"cond"]=ds.v; save(); renderCampo(); return; }
   if(ds.eadd){ equipeDe(a); const f=todosFuncs().find(x=>idP(x)===ds.eadd); if(f && !a.pessoas.some(p=>idP(p)===idP(f))) a.pessoas.push({...f}); save(); renderCampo();
     const b=$("cBusca"); if(b){ b.focus(); b.setSelectionRange(b.value.length,b.value.length); } toast(f?nomeCurto(f.nome)+" na equipe.":"Não achei essa pessoa no cadastro."); return; }
+  if(ds.csel){ const o=a.ordens.find(x=>x.k===ds.csel); if(o){ o.ordem=ds.v; o.busca=ds.v; marcarLista(o); save(); renderCampo(); } return; }
   if(ds.erm){ equipeDe(a); a.pessoas=a.pessoas.filter(p=>idP(p)!==ds.erm); save(); renderCampo(); return; }
   if(ds.ect){ equipeDe(a); if(a.ct!==ds.v) a.pessoas=[]; a.ct=ds.v; save(); renderCampo(); return; }
   if(ds.etodos){ equipeDe(a); const fs=funcsCT(a.ct), todos=fs.length && fs.every(f=>a.pessoas.some(p=>idP(p)===idP(f)));
@@ -1991,7 +2018,11 @@ document.addEventListener("change", ev=>{ const t=ev.target; if(!modoCampo() || 
 document.addEventListener("change", ev=>{ const t=ev.target; if(!modoCampo() || !t.dataset || !(t.dataset.cini || t.dataset.cfim)) return; const a=campo().atual; if(!a) return;
   const o=a.ordens.find(x=>x.k===(t.dataset.cini||t.dataset.cfim)); if(!o) return; o[t.dataset.cini?"ini":"fim"]=t.value; save(); renderCampo(); });
 document.addEventListener("input", ev=>{ const t=ev.target; if(!modoCampo() || !t.dataset) return; const a=campo().atual; if(!a) return;
-  if(t.dataset.cord){ const v=t.value.replace(/\D/g,"").slice(0,8); if(v!==t.value) t.value=v; const o=a.ordens.find(x=>x.k===t.dataset.cord); if(o){ o.ordem=v; save(); } }
+  if(t.dataset.cord){ const o=a.ordens.find(x=>x.k===t.dataset.cord); if(o){ const v=t.value, q=v.trim();
+      o.busca=v; o.ordem = /^\d{8}$/.test(q) ? q : ""; marcarLista(o); save();
+      const k=o.k, s1=document.querySelector(`[data-csug="${k}"]`), s2=document.querySelector(`[data-cinfo="${k}"]`), s3=document.querySelector(`[data-cobsl="${k}"]`);
+      if(s1) s1.innerHTML=sugOrdemHTML(o); if(s2) s2.innerHTML=infoOrdemHTML(o);
+      if(s3) s3.innerHTML=foraDaLista(o)?'Observação <b style="color:var(--err)">(obrigatória: ordem fora da lista)</b>':"Observação (opcional)"; } }
   else if(t.dataset.cobs){ const o=a.ordens.find(x=>x.k===t.dataset.cobs); if(o){ o.obs=t.value; save(); } }
   else if(t.dataset.ebusca){ campo().busca=t.value; const r=$("cRes"); if(r) r.innerHTML=resultadosHTML(equipeDe(a), t.value); }
   else if(t.dataset.cpct){ const o=a.ordens.find(x=>x.k===t.dataset.cpct); if(o){ o.pct=+t.value; const b=t.closest(".av"); b.classList.remove("unset"); b.querySelector(".pct").textContent=t.value+"%"; save(); } } });

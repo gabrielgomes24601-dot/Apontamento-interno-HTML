@@ -49,7 +49,8 @@ const ABAS = {
   FUNCIONARIOS: ['CT', 'CT breve', 'COLABORADOR', 'MATRÍCULA', 'ORIGEM'],
   EQUIPES: ['ID', 'USUÁRIO', 'DIA', 'PERÍODO', 'CLIMA', 'CONDIÇÃO', 'REGISTRADO EM', 'ATUALIZADO EM', 'EXCLUÍDO'],
   LANCAMENTOS: ['LANÇADO EM', 'USUÁRIO', 'DIA', 'EQUIPES', 'ENVIO Nº', 'ENVIADO PARA'],
-  ORDENS: ['ID EQUIPE', 'USUÁRIO', 'DIA', 'Nº', 'CT', 'ORDEM', 'PERÍODO', 'PESSOAS', 'QTD PESSOAS', 'OBSERVAÇÃO', 'ATUALIZADO EM', 'INÍCIO', 'FIM', 'HORAS', '% CONCLUSÃO', 'CT PESSOAS']
+  // lançamentos do campo (uma linha por ordem). A aba ORDENS é a sua lista de ordens (Ordem, Descrição, Área, Sub-área): só leitura.
+  'ORDENS APONTADAS': ['ID EQUIPE', 'USUÁRIO', 'DIA', 'Nº', 'CT', 'ORDEM', 'PERÍODO', 'PESSOAS', 'QTD PESSOAS', 'OBSERVAÇÃO', 'ATUALIZADO EM', 'INÍCIO', 'FIM', 'HORAS', '% CONCLUSÃO', 'CT PESSOAS', 'DESCRIÇÃO', 'ÁREA', 'SUB-ÁREA', 'NA LISTA']
 };
 
 /* ---------------- entradas ---------------- */
@@ -59,7 +60,7 @@ function doGet(e) {
   if (acao === 'cadastro') {
     if (e.parameter.chave !== CHAVE) return resp({ ok: false, erro: 'chave inválida' });
     if (!lerToken_(e.parameter.token)) return resp({ ok: false, erro: 'sessão expirada' });
-    return resp(Object.assign({ ok: true }, lerCadastro_()));
+    return resp(Object.assign({ ok: true, ordens: lerOrdensLista_() }, lerCadastro_()));
   }
   return resp({ ok: true, status: 'Apontamento Interno no ar' });
 }
@@ -366,12 +367,33 @@ function equipeExcluir_(id, s) {
   if (!n) return { ok: true };
   if (aba.getRange(n, 2).getDisplayValue() !== s.usuario) return { ok: false, erro: 'equipe de outro usuário' };
   aba.getRange(n, 8, 1, 2).setValues([["'" + new Date().toISOString(), 'SIM']]);
-  apagarOrdens_(planilha_().getSheetByName('ORDENS'), String(id));
+  apagarOrdens_(planilha_().getSheetByName('ORDENS APONTADAS'), String(id));
   apagarBase_(planilha_().getSheetByName('BASE'), String(id));
   return { ok: true };
 }
 
-/* ---------------- campo: ordens de cada equipe (aba ORDENS: uma linha por ordem) ---------------- */
+/* ---------------- lista de ordens (aba ORDENS: Ordem, Descrição, Área, Sub-área) ---------------- */
+
+let LISTA_ = null;
+function lerOrdensLista_() {
+  if (LISTA_) return LISTA_;
+  LISTA_ = [];
+  const aba = planilha_().getSheetByName('ORDENS');
+  if (!aba || aba.getLastRow() < 2) return LISTA_;
+  const h = aba.getRange(1, 1, 1, Math.max(1, aba.getLastColumn())).getDisplayValues()[0].map(norm_), c = n => h.indexOf(norm_(n));
+  const co = c('Ordem'), cd = c('Descrição'), ca = c('Área'), cs = c('Sub-área');
+  if (co < 0 || h[0] === 'ID EQUIPE') return LISTA_;
+  const vistos = {};
+  aba.getRange(2, 1, aba.getLastRow() - 1, h.length).getDisplayValues().forEach(r => {
+    const ordem = String(r[co] || '').replace(/\D/g, '');
+    if (!ordem || vistos[ordem]) return; vistos[ordem] = true;
+    LISTA_.push({ ordem: ordem, desc: cd >= 0 ? String(r[cd] || '').trim() : '', area: ca >= 0 ? String(r[ca] || '').trim() : '', sub: cs >= 0 ? String(r[cs] || '').trim() : '' });
+  });
+  return LISTA_;
+}
+function mapaLista_() { const m = {}; lerOrdensLista_().forEach(x => m[x.ordem] = x); return m; }
+
+/* ---------------- campo: ordens de cada equipe (aba ORDENS APONTADAS: uma linha por ordem) ---------------- */
 
 const CTS_ = ['CAL', 'MEC', 'INS', 'AUT', 'ELE'];
 const PERIODOS_ = ['Manhã', 'Tarde'];
@@ -387,9 +409,11 @@ const pct_ = o => (o.pct == null || o.pct === '') ? '' : Number(o.pct);
 function validarOrdens_(ordens) {
   if (ordens == null) return '';
   if (!Array.isArray(ordens)) return 'ordens inválidas';
+  const L = mapaLista_(), temLista = Object.keys(L).length > 0;
   for (let i = 0; i < ordens.length; i++) {
     const o = ordens[i] || {}, n = 'ordem ' + (i + 1);
     if (!/^\d{8}$/.test(String(o.ordem || ''))) return n + ': a ordem precisa ter 8 dígitos';
+    if (temLista && !L[o.ordem] && String(o.obs || '').trim().length < 5) return n + ': a ordem ' + o.ordem + ' não está na lista de ordens: a observação é obrigatória';
     if (PERIODOS_.indexOf(o.periodo) < 0) return n + ': período inválido';
     const a = min_(o.ini), b = min_(o.fim), j = JANELA_[o.periodo];
     if (a == null || b == null) return n + ': início e fim são obrigatórios';
@@ -416,21 +440,65 @@ function apagarOrdens_(aba, id) {
 }
 // salvar de novo substitui as ordens da equipe (não duplica)
 function gravarOrdens_(id, ordens, s, dia, agora) {
-  const aba = planilha_().getSheetByName('ORDENS');
+  const aba = planilha_().getSheetByName('ORDENS APONTADAS'), L = mapaLista_();
   apagarOrdens_(aba, id);
   const linhas = ordens.map((o, i) => [id, s.usuario, "'" + dia, i + 1, ctsDe_(o), "'" + o.ordem, o.periodo,
-    o.pessoas.map(rotuloPessoa_).join('\n'), o.pessoas.length, o.obs || '', "'" + agora, "'" + o.ini, "'" + o.fim, "'" + dur_(o), pct_(o), o.pessoas.map(p => p.ct || '').join('\n')]);
+    o.pessoas.map(rotuloPessoa_).join('\n'), o.pessoas.length, o.obs || '', "'" + agora, "'" + o.ini, "'" + o.fim, "'" + dur_(o), pct_(o), o.pessoas.map(p => p.ct || '').join('\n'),
+    (L[o.ordem] || {}).desc || '', (L[o.ordem] || {}).area || '', (L[o.ordem] || {}).sub || '', L[o.ordem] ? 'SIM' : (Object.keys(L).length ? 'NÃO' : '')]);
   if (linhas.length) aba.getRange(aba.getLastRow() + 1, 1, linhas.length, linhas[0].length).setValues(linhas);
 }
 function ordensPorEquipe_(dia, s) {
-  const aba = planilha_().getSheetByName('ORDENS'), out = {};
+  const aba = planilha_().getSheetByName('ORDENS APONTADAS'), out = {};
   if (aba.getLastRow() < 2) return out;
-  aba.getRange(2, 1, aba.getLastRow() - 1, ABAS.ORDENS.length).getDisplayValues()
+  aba.getRange(2, 1, aba.getLastRow() - 1, ABAS['ORDENS APONTADAS'].length).getDisplayValues()
     .filter(r => r[1] === s.usuario && r[2] === String(dia || ''))
     .sort((a, b) => Number(a[3]) - Number(b[3]))
     .forEach(r => (out[r[0]] = out[r[0]] || []).push({ ct: r[4], ordem: r[5], periodo: r[6], obs: r[9], ini: r[11], fim: r[12], pct: r[14] === '' ? null : Number(r[14]),
+      desc: r[16], area: r[17], sub: r[18], lista: r[19] === 'SIM' ? true : r[19] === 'NÃO' ? false : null,
       pessoas: lerPessoas_(r[7], r[15]) }));
   return out;
+}
+
+/* ---------------- migração: lista de ordens na aba ORDENS ---------------- */
+
+// 1) linhas de lançamento (ID começando com "eq-") que caíram dentro da lista são levadas para ORDENS APONTADAS;
+// 2) toda equipe que está na BASE e ainda não está em ORDENS APONTADAS tem as ordens recuperadas a partir da BASE.
+function migrarRegistrosDaLista_(ss) {
+  const ap = ss.getSheetByName('ORDENS APONTADAS'), lista = ss.getSheetByName('ORDENS'), H = ABAS['ORDENS APONTADAS'];
+  const TXT = ['DIA', 'ORDEM', 'ATUALIZADO EM', 'INÍCIO', 'FIM', 'HORAS'].map(n => H.indexOf(n)); // colunas gravadas como texto
+  if (lista && lista.getRange(1, 1).getDisplayValue() !== 'ID EQUIPE' && lista.getLastRow() > 1) {
+    const v = lista.getRange(2, 1, lista.getLastRow() - 1, Math.max(lista.getLastColumn(), 16)).getDisplayValues(), mover = [];
+    for (let i = v.length - 1; i >= 0; i--) if (/^eq-[a-z0-9]+$/.test(String(v[i][0]))) {
+      const r = v[i].slice(0, 16).concat(new Array(H.length - 16).fill('')); TXT.forEach(k => { if (r[k] !== '') r[k] = "'" + r[k]; });
+      mover.unshift(r); lista.deleteRow(i + 2);
+    }
+    if (mover.length) ap.getRange(ap.getLastRow() + 1, 1, mover.length, H.length).setValues(mover);
+  }
+  recuperarOrdensDaBase_(ss);
+}
+function recuperarOrdensDaBase_(ss) {
+  const b = ss.getSheetByName('BASE'), ap = ss.getSheetByName('ORDENS APONTADAS');
+  if (!b || b.getLastRow() < 2) return;
+  const v = b.getRange(1, 1, b.getLastRow(), b.getLastColumn()).getDisplayValues(), h = v[0], c = n => h.indexOf(n), g = {};
+  if (c('ID EQUIPE') < 0) return;
+  const ja = {};
+  if (ap.getLastRow() > 1) ap.getRange(2, 1, ap.getLastRow() - 1, 1).getDisplayValues().forEach(r => ja[r[0]] = true);
+  v.slice(1).forEach(r => {
+    const id = r[c('ID EQUIPE')]; if (!/^eq-[a-z0-9]+$/.test(id) || ja[id]) return;
+    const k = [id, r[c('ORDEM')], r[c('INÍCIO')]].join('|');
+    (g[k] = g[k] || { id: id, r: r, pessoas: [] }).pessoas.push({ nome: r[c('COLABORADOR')], mat: r[c('MATRÍCULA')], ct: r[c('CT')] });
+  });
+  const porEquipe = {};
+  Object.keys(g).forEach(k => (porEquipe[g[k].id] = porEquipe[g[k].id] || []).push(g[k]));
+  const linhas = [];
+  Object.keys(porEquipe).forEach(id => porEquipe[id].sort((a, b) => String(a.r[c('INÍCIO')]).localeCompare(String(b.r[c('INÍCIO')]))).forEach((x, i) => {
+    const r = x.r, m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(r[c('DATA')]), dia = m ? m[3] + '-' + m[2] + '-' + m[1] : r[c('DATA')];
+    const o = { ini: r[c('INÍCIO')], fim: r[c('FIM')], pessoas: x.pessoas };
+    linhas.push([id, r[c('APONTADOR')], "'" + dia, i + 1, ctsDe_(o), "'" + r[c('ORDEM')], r[c('PERÍODO')], x.pessoas.map(rotuloPessoa_).join('\n'), x.pessoas.length,
+      r[c('OBSERVAÇÃO')], "'" + r[c('ATUALIZADO EM')], "'" + o.ini, "'" + o.fim, min_(o.ini) != null && min_(o.fim) != null ? "'" + dur_(o) : '',
+      c('% CONCLUSÃO') >= 0 && r[c('% CONCLUSÃO')] !== '' ? Number(r[c('% CONCLUSÃO')]) : '', x.pessoas.map(p => p.ct || '').join('\n'), '', '', '', '']);
+  }));
+  if (linhas.length) ap.getRange(ap.getLastRow() + 1, 1, linhas.length, linhas[0].length).setValues(linhas);
 }
 
 /* ---------------- campo: aba BASE no formato de lançamento (IW44) ---------------- */
@@ -484,9 +552,9 @@ function gravarBase_(it, s, agora) {
 }
 // refaz a BASE inteira a partir da aba ORDENS (quando o formato da BASE muda): todas as equipes salvas entram, OPERAÇÃO preservada
 function reconstruirBase_(ss, guard) {
-  const aba = ss.getSheetByName('BASE'), ord = ss.getSheetByName('ORDENS');
+  const aba = ss.getSheetByName('BASE'), ord = ss.getSheetByName('ORDENS APONTADAS');
   if (!ord || ord.getLastRow() < 2) return;
-  const h = ABAS.ORDENS, c = n => h.indexOf(n), linhas = [];
+  const h = ABAS['ORDENS APONTADAS'], c = n => h.indexOf(n), linhas = [];
   ord.getRange(2, 1, ord.getLastRow() - 1, h.length).getDisplayValues().forEach(r => {
     const o = { ct: r[c('CT')], ordem: r[c('ORDEM')], periodo: r[c('PERÍODO')], obs: r[c('OBSERVAÇÃO')], ini: r[c('INÍCIO')], fim: r[c('FIM')],
       pct: r[c('% CONCLUSÃO')] === '' || r[c('% CONCLUSÃO')] == null ? null : Number(r[c('% CONCLUSÃO')]) };
@@ -528,7 +596,7 @@ function lancarDia_(p, s) {
   const envio = lancamentosDia_(dia, s).length + 1, n = its.length;
   const hora = iso => { const t = new Date(iso); return isNaN(t) ? '' : Utilities.formatDate(t, 'America/Sao_Paulo', 'HH:mm'); };
   const assunto = 'APONTAMENTO INTERNO | ' + br + ' | ' + n + (n > 1 ? ' equipes' : ' equipe') + ' | ' + s.usuario + (envio > 1 ? ' | REENVIO ' + envio : '');
-  const cab = ['Equipe', 'CT', 'Ordem', 'Período', 'Início', 'Fim', 'Horas', '% concl.', 'Pessoas', 'Observação', 'Clima', 'Condição de trabalho'];
+  const cab = ['Equipe', 'CT', 'Ordem', 'Descrição', 'Período', 'Início', 'Fim', 'Horas', '% concl.', 'Pessoas', 'Observação', 'Clima', 'Condição de trabalho'];
   const nOrd = its.reduce((a, x) => a + x.ordens.length, 0);
   const td = 'padding:6px 10px;border:1px solid #D6DCE6;font:13px Arial,sans-serif;color:#1C2230;vertical-align:top', tdn = td + ';white-space:nowrap';
   const html = '<div style="font:14px Arial,sans-serif;color:#1C2230">'
@@ -537,11 +605,11 @@ function lancarDia_(p, s) {
     + (envio > 1 ? ' · <b style="color:#a8231b">reenvio ' + envio + ' (substitui o anterior)</b>' : '') + '</p>'
     + '<table style="border-collapse:collapse"><tr>' + cab.map(c => '<th style="' + td + ';background:#0032A0;color:#fff;text-align:left">' + h_(c) + '</th>').join('') + '</tr>'
     + its.map((x, i) => x.ordens.map(o => '<tr' + (i % 2 ? ' style="background:#F6F8FB"' : '') + '><td style="' + tdn + '">Equipe ' + (i + 1) + '</td><td style="' + tdn + '">' + h_(o.ct)
-      + '</td><td style="' + tdn + ';font-family:Consolas,monospace">' + h_(o.ordem) + '</td><td style="' + tdn + '">' + h_(o.periodo) + '</td><td style="' + tdn + '">' + h_(o.ini) + '</td><td style="' + tdn + '">' + h_(o.fim) + '</td><td style="' + tdn + '">' + h_(dur_(o)) + '</td><td style="' + tdn + ';text-align:right">' + (o.pct == null ? '' : h_(o.pct) + '%') + '</td><td style="' + tdn + '">' + o.pessoas.map(p => h_(rotuloPessoa_(p))).join('<br>')
+      + '</td><td style="' + tdn + ';font-family:Consolas,monospace">' + h_(o.ordem) + '</td><td style="' + td + '">' + (o.desc ? h_(o.desc) : o.lista === false ? '<i style="color:#a8231b">fora da lista</i>' : '') + '</td><td style="' + tdn + '">' + h_(o.periodo) + '</td><td style="' + tdn + '">' + h_(o.ini) + '</td><td style="' + tdn + '">' + h_(o.fim) + '</td><td style="' + tdn + '">' + h_(dur_(o)) + '</td><td style="' + tdn + ';text-align:right">' + (o.pct == null ? '' : h_(o.pct) + '%') + '</td><td style="' + tdn + '">' + o.pessoas.map(p => h_(rotuloPessoa_(p))).join('<br>')
       + '</td><td style="' + td + '">' + h_(o.obs || '') + '</td><td style="' + td + '">' + h_(x.clima) + '</td><td style="' + td + '">' + h_(x.cond) + '</td></tr>').join('')).join('')
     + '</table><p style="margin:14px 0 0;font-size:12px;color:#5E6878">Enviado pelo formulário de Apontamento Interno.</p></div>';
   const texto = 'Apontamento Interno · ' + br + ' (' + sem + ')\nApontador: ' + s.usuario + '\n\n'
-    + its.map((x, i) => 'Equipe ' + (i + 1) + ' · clima ' + x.clima + ' · ' + x.cond + '\n' + x.ordens.map(o => '  - ' + o.ordem + ' · ' + o.ct + ' · ' + o.periodo + ' ' + o.ini + '–' + o.fim + (o.pct == null ? '' : ' · ' + o.pct + '%') + ' · '
+    + its.map((x, i) => 'Equipe ' + (i + 1) + ' · clima ' + x.clima + ' · ' + x.cond + '\n' + x.ordens.map(o => '  - ' + o.ordem + (o.desc ? ' ' + o.desc : o.lista === false ? ' (fora da lista)' : '') + ' · ' + o.ct + ' · ' + o.periodo + ' ' + o.ini + '–' + o.fim + (o.pct == null ? '' : ' · ' + o.pct + '%') + ' · '
       + o.pessoas.map(rotuloPessoa_).join(', ') + (o.obs ? ' · Obs.: ' + o.obs : '')).join('\n')).join('\n');
   // planilha de lançamento (IW44) montada no aparelho, com as mesmas colunas da aba BASE
   const anexos = [];
@@ -636,7 +704,7 @@ function subpasta_(pai, nome) {
 // A planilha é aberta uma vez por pedido. A preparação das abas (criar, migrar a BASE antiga) roda só quando
 // falta alguma aba ou a versão mudou, e tenta de novo se outro pedido estiver mexendo nas abas ao mesmo tempo.
 let SS_ = null;
-const VERSAO_ABAS = '12';
+const VERSAO_ABAS = '13';
 function planilha_() {
   if (SS_) return SS_;
   const props = PropertiesService.getScriptProperties();
@@ -663,7 +731,10 @@ function planilha_() {
 function prepararAbas_(ss) {
   // versão anterior: a aba BASE era do fluxo do analista. Agora BASE é a de lançamento (IW44).
   // Se a antiga tiver dados, ela é renomeada (nada é apagado); se estiver só com o cabeçalho, sai.
-  // BASE de lançamento de outra versão (outras colunas): é refeita a partir da aba ORDENS, mantendo a OPERAÇÃO preenchida.
+  // Antes os lançamentos ficavam na aba ORDENS. Se ela ainda for a de lançamentos, só muda de nome.
+  const ordAnt = ss.getSheetByName('ORDENS');
+  if (ordAnt && !ss.getSheetByName('ORDENS APONTADAS') && ordAnt.getRange(1, 1).getDisplayValue() === 'ID EQUIPE') ordAnt.setName('ORDENS APONTADAS');
+  // BASE de lançamento de outra versão (outras colunas): é refeita a partir da aba ORDENS APONTADAS, mantendo a OPERAÇÃO preenchida.
   const bAnt = ss.getSheetByName('BASE');
   let refazer = !bAnt, guard = {};
   if (bAnt) {
@@ -687,6 +758,7 @@ function prepararAbas_(ss) {
       aba.getRange(1, 1, 1, ABAS[nome].length).setValues([ABAS[nome]]).setFontWeight('bold').setBackground('#1d6a48').setFontColor('#ffffff');
     }
   });
+  migrarRegistrosDaLista_(ss);
   if (refazer) reconstruirBase_(ss, guard);
   const sobra = ss.getSheetByName('Página1') || ss.getSheetByName('Sheet1');
   if (sobra && ss.getSheets().length > 1) ss.deleteSheet(sobra);

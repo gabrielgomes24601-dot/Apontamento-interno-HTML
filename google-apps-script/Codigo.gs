@@ -35,7 +35,10 @@ const EMAILS_EXTRAS = {
 
 const ABAS = {
   REGISTRO: ['RECEBIDO EM', 'ID ENVIO', 'EMPRESA', 'DATA', 'ENVIO Nº', 'SITUAÇÃO', 'MOTIVO DO REENVIO', 'ENCARREGADO', 'PESSOAS', 'ARQUIVO', 'ANEXOS', 'USUÁRIO'],
-  BASE: ['ID ENVIO', 'RECEBIDO EM', 'ENVIO Nº', 'SITUAÇÃO', 'EMPRESA', 'DATA', 'MATRÍCULA', 'COLABORADOR', 'ENTRADA', 'SAÍDA ALMOÇO',
+  // BASE: formato de lançamento na IW44 (uma linha por pessoa × ordem). OPERAÇÃO fica amarela e vazia por enquanto.
+  BASE: ['DATA', 'ORDEM', 'OPERAÇÃO', 'CT', 'MATRÍCULA', 'COLABORADOR', 'INÍCIO', 'FIM', 'HORAS', 'UNIDADE', 'PERÍODO', 'OBSERVAÇÃO', 'APONTADOR', 'ID EQUIPE', 'ATUALIZADO EM'],
+  // fluxo antigo do analista (5 telas)
+  'BASE ANALISTA': ['ID ENVIO', 'RECEBIDO EM', 'ENVIO Nº', 'SITUAÇÃO', 'EMPRESA', 'DATA', 'MATRÍCULA', 'COLABORADOR', 'ENTRADA', 'SAÍDA ALMOÇO',
          'VOLTA ALMOÇO', 'SAÍDA', 'TOTAL', 'ORDEM', 'ÁREA', 'SUB-ÁREA', 'DESCRIÇÃO SERVIÇOS', 'STATUS DA ORDEM', 'OBSERVAÇÃO',
          'ENCARREGADO', 'MOTIVO DO REENVIO', 'EQUIPE', 'INÍCIO ESPERA LT', 'FIM ESPERA LT', 'TEMPO ESPERA LT',
          'MODALIDADE', 'RECURSO', 'LOCAL DE INSTALAÇÃO', 'FORA DA BASE'],
@@ -144,7 +147,7 @@ function receberEnvio_(p, s) {
 
   // envios anteriores da mesma empresa + data passam a "SUBSTITUÍDO"
   marcarSubstituidos_(reg, 3, 4, 6, p.empresa, p.data);
-  const base = ss.getSheetByName('BASE');
+  const base = ss.getSheetByName('BASE ANALISTA');
   marcarSubstituidos_(base, 5, 6, 4, p.empresa, p.data);
 
   reg.appendRow([agora, p.id, p.empresa, "'" + p.data, p.envio || 1, 'VÁLIDO', p.motivo || '', p.encarregado || '', p.pessoas || '', arquivo.getUrl(), linksAnexos, s.usuario]);
@@ -297,9 +300,9 @@ function lerArquivo_(id) { try { return id ? DriveApp.getFileById(id).getBlob().
 
 function relatorio_(empresa, de, ate) {
   const iso = s => { const m = String(s || '').match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; };
-  const a = iso(de), b = iso(ate), base = planilha_().getSheetByName('BASE');
+  const a = iso(de), b = iso(ate), base = planilha_().getSheetByName('BASE ANALISTA');
   if (base.getLastRow() < 2) return [];
-  const n = ABAS.BASE.length;
+  const n = ABAS['BASE ANALISTA'].length;
   return base.getRange(2, 1, base.getLastRow() - 1, n).getDisplayValues()
     .filter(r => r[3] === 'VÁLIDO' && r[4] === empresa && iso(r[5]) >= a && iso(r[5]) <= b)
     .map(r => ({ envio: r[2], data: r[5], mat: r[6], nome: r[7], entrada: r[8], saidaAlm: r[9], voltaAlm: r[10], saida: r[11], total: r[12],
@@ -335,6 +338,7 @@ function equipeSalvar_(it, s) {
   const linha = [it.id, s.usuario, "'" + it.dia, it.periodo || '', it.clima || '', it.cond || '', "'" + (it.criado || agora), "'" + agora, ''];
   if (n) aba.getRange(n, 1, 1, linha.length).setValues([linha]); else aba.appendRow(linha);
   gravarOrdens_(it.id, it.ordens || [], s, it.dia, agora);
+  gravarBase_(it, s, agora);
   return { ok: true, atualizado: agora };
 }
 
@@ -345,6 +349,7 @@ function equipeExcluir_(id, s) {
   if (aba.getRange(n, 2).getDisplayValue() !== s.usuario) return { ok: false, erro: 'equipe de outro usuário' };
   aba.getRange(n, 8, 1, 2).setValues([["'" + new Date().toISOString(), 'SIM']]);
   apagarOrdens_(planilha_().getSheetByName('ORDENS'), String(id));
+  apagarBase_(planilha_().getSheetByName('BASE'), String(id));
   return { ok: true };
 }
 
@@ -406,6 +411,36 @@ function ordensPorEquipe_(dia, s) {
   return out;
 }
 
+/* ---------------- campo: aba BASE no formato de lançamento (IW44) ---------------- */
+
+// apaga as linhas da equipe na BASE e devolve a OPERAÇÃO que alguém já tiver preenchido (para não perder ao salvar de novo)
+function apagarBase_(aba, id) {
+  const guard = {};
+  if (aba.getLastRow() < 2) return guard;
+  const v = aba.getRange(2, 1, aba.getLastRow() - 1, 14).getDisplayValues();
+  for (let i = v.length - 1; i >= 0; i--) if (v[i][13] === id) {
+    if (v[i][2]) guard[[v[i][1], v[i][4], v[i][5], v[i][6]].join('|')] = v[i][2];
+    aba.deleteRow(i + 2);
+  }
+  return guard;
+}
+function gravarBase_(it, s, agora) {
+  const aba = planilha_().getSheetByName('BASE'), guard = apagarBase_(aba, it.id);
+  const [y, m, d] = String(it.dia).split('-').map(Number), linhas = [];
+  (it.ordens || []).forEach(o => (o.pessoas || []).forEach(p => {
+    const op = guard[[o.ordem, p.mat || '', p.nome, o.ini].join('|')] || '';
+    linhas.push([new Date(y, m - 1, d), Number(o.ordem), op, o.ct, "'" + (p.mat || ''), p.nome, "'" + o.ini, "'" + o.fim,
+      Math.round((min_(o.fim) - min_(o.ini)) / 60 * 100) / 100, 'H', o.periodo, o.obs || '', s.usuario, it.id, "'" + agora]);
+  }));
+  linhas.sort((a, b) => a[1] - b[1] || String(a[6]).localeCompare(String(b[6])) || String(a[5]).localeCompare(String(b[5])));
+  if (!linhas.length) return;
+  const r = aba.getLastRow() + 1;
+  aba.getRange(r, 1, linhas.length, linhas[0].length).setValues(linhas);
+  aba.getRange(r, 1, linhas.length, 1).setNumberFormat('dd/MM/yyyy');
+  aba.getRange(r, 9, linhas.length, 1).setNumberFormat('0.00');
+  aba.getRange(r, 3, linhas.length, 1).setBackground('#ffff00');
+}
+
 /* ---------------- campo: "Lançar o dia" (e-mail com a tabela das equipes) ---------------- */
 
 function lancamentosDia_(dia, s) {
@@ -452,7 +487,17 @@ function lancarDia_(p, s) {
   const texto = 'Apontamento Interno · ' + br + ' (' + sem + ')\nApontador: ' + s.usuario + '\n\n'
     + its.map((x, i) => 'Equipe ' + (i + 1) + ' · clima ' + x.clima + ' · ' + x.cond + '\n' + x.ordens.map(o => '  - ' + o.ordem + ' · ' + o.ct + ' · ' + o.periodo + ' ' + o.ini + '–' + o.fim + ' · '
       + o.pessoas.map(rotuloPessoa_).join(', ') + (o.obs ? ' · Obs.: ' + o.obs : '')).join('\n')).join('\n');
-  MailApp.sendEmail({ to: DESTINO_CAMPO, subject: assunto, body: texto, htmlBody: html, name: 'Apontamento Interno' });
+  // planilha de lançamento (IW44) montada no aparelho, com as mesmas colunas da aba BASE
+  const anexos = [];
+  if (p.arquivo && String(p.arquivo).length < 7000000) {
+    const xlsx = Utilities.newBlob(Utilities.base64Decode(p.arquivo), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'LANCAMENTO_IW44_' + dia + '_' + s.usuario + (envio > 1 ? '_REENVIO' + envio : '') + '.xlsx');
+    anexos.push(xlsx);
+    try { subpasta_(pasta_(), 'Lançamentos').createFile(xlsx); } catch (e) {} // cópia no Drive
+  }
+  MailApp.sendEmail({ to: DESTINO_CAMPO, subject: assunto, body: texto + (anexos.length ? '\n\nPlanilha de lançamento (IW44) em anexo.' : ''),
+    htmlBody: html.replace('</table>', '</table>' + (anexos.length ? '<p style="margin:12px 0 0;font:13px Arial,sans-serif">Planilha de lançamento (IW44) em anexo: <b>' + h_(anexos[0].getName()) + '</b></p>' : '')),
+    attachments: anexos, name: 'Apontamento Interno' });
   const agora = new Date().toISOString();
   planilha_().getSheetByName('LANCAMENTOS').appendRow(["'" + agora, s.usuario, "'" + dia, n, envio, DESTINO_CAMPO]);
   return { ok: true, n: n, envio: envio, em: agora };
@@ -542,6 +587,13 @@ function planilha_() {
     DriveApp.getFileById(ss.getId()).moveTo(pasta_());
     props.setProperty('BASE_ID', ss.getId());
   }
+  // versão anterior: a aba BASE era do fluxo do analista. Agora BASE é a de lançamento (IW44).
+  // Se a antiga tiver dados, ela é renomeada (nada é apagado); se estiver só com o cabeçalho, sai.
+  const bAnt = ss.getSheetByName('BASE');
+  if (bAnt && bAnt.getRange(1, 1).getDisplayValue() !== ABAS.BASE[0]) {
+    if (bAnt.getLastRow() > 1) bAnt.setName('BASE ANTIGA ' + Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd HHmm'));
+    else ss.deleteSheet(bAnt);
+  }
   Object.keys(ABAS).forEach(nome => {
     let aba = ss.getSheetByName(nome);
     if (!aba) {
@@ -549,6 +601,7 @@ function planilha_() {
       aba.appendRow(ABAS[nome]);
       aba.setFrozenRows(1);
       aba.getRange(1, 1, 1, ABAS[nome].length).setFontWeight('bold').setBackground('#1d6a48').setFontColor('#ffffff');
+      if (nome === 'BASE') { aba.getRange(1, 3, aba.getMaxRows(), 1).setBackground('#ffff00'); aba.getRange(1, 3).setFontColor('#000000'); } // OPERAÇÃO em amarelo
     } else if (aba.getLastColumn() < ABAS[nome].length) { // coluna nova numa versão mais recente
       aba.getRange(1, 1, 1, ABAS[nome].length).setValues([ABAS[nome]]).setFontWeight('bold').setBackground('#1d6a48').setFontColor('#ffffff');
     }

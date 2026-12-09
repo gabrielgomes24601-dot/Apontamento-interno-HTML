@@ -420,6 +420,8 @@ function validarOrdens_(ordens) {
     if (a >= b) return n + ': o fim tem que ser depois do início';
     if (a < min_(j[0]) || b > min_(j[1])) return n + ': na ' + o.periodo.toLowerCase() + ' o horário vai de ' + j[0] + ' às ' + j[1];
     if (!Array.isArray(o.pessoas) || !o.pessoas.length) return n + ': sem pessoas';
+    const semMat = o.pessoas.find(p => p.manual && (!String(p.mat || '').trim() || !String(p.ct || '').trim()));
+    if (semMat) return n + ': ' + semMat.nome + ' foi adicionado manualmente: matrícula e CT são obrigatórios';
     if (o.pct != null && o.pct !== '' && !(Number.isInteger(Number(o.pct)) && o.pct >= 0 && o.pct <= 100)) return n + ': % de conclusão inválido';
   }
   // a mesma pessoa não pode estar em duas ordens com horários que se sobrepõem

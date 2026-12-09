@@ -126,6 +126,8 @@ table.list th{font:600 .72rem var(--f-display);text-transform:uppercase;letter-s
 .eqhead{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 .eqhead h3{margin:0;font:700 1.08rem var(--f-display);color:var(--accent)}
 .mchips{display:flex;flex-wrap:wrap;gap:6px}
+.manual{display:grid;gap:8px;margin-top:8px;padding:10px;border:1px dashed var(--line);border-radius:12px}
+.manual select{width:100%}
 .mchip{display:inline-flex;align-items:center;gap:2px;background:var(--accent-soft);color:var(--ink);border-radius:999px;padding:2px 2px 2px 10px;font-size:.85rem}
 .mchip button{border:0;background:transparent;color:var(--muted);width:30px;height:30px;border-radius:50%;cursor:pointer;font-size:1.05rem;line-height:1}
 details.ind{border-top:1px dashed var(--line);padding-top:6px}
@@ -1705,7 +1707,7 @@ function campo(){
   return C;
 }
 const semMarcas = it => ({id:it.id, dia:it.dia, periodo:it.periodo, clima:it.clima, cond:it.cond, criado:it.criado,
-  ordens:(it.ordens||[]).map(o=>({k:o.k||uid(), ct:o.ct||"", ordem:o.ordem||"", periodo:o.periodo||"", ini:o.ini||"", fim:o.fim||"", pct:o.pct==null||o.pct===""?null:Number(o.pct), pessoas:(o.pessoas||[]).map(p=>({nome:p.nome, mat:p.mat||"", ct:p.ct||o.ct||"", ctb:p.ctb||""})), obs:o.obs||"", desc:o.desc||"", area:o.area||"", sub:o.sub||""}))});
+  ordens:(it.ordens||[]).map(o=>({k:o.k||uid(), ct:o.ct||"", ordem:o.ordem||"", periodo:o.periodo||"", ini:o.ini||"", fim:o.fim||"", pct:o.pct==null||o.pct===""?null:Number(o.pct), pessoas:(o.pessoas||[]).map(p=>({nome:p.nome, mat:p.mat||"", ct:p.ct||o.ct||"", ctb:p.ctb||"", ...(p.manual?{manual:true}:{})})), obs:o.obs||"", desc:o.desc||"", area:o.area||"", sub:o.sub||""}))});
 /* ---------- ordens de cada equipe: CT, nº da ordem, período, pessoas (da aba FUNCIONARIOS, filtradas pelo CT) e observação ---------- */
 const CTS = ["CAL","MEC","INS","AUT","ELE"];
 const funcsCT = ct => { const out=[]; Object.entries(CAD.funcionarios||{}).forEach(([k,v])=>{ if(String(k).trim().toUpperCase()===ct) (v||[]).forEach(f=>out.push(f)); }); return out.sort((a,b)=>a.nome.localeCompare(b.nome,"pt")); };
@@ -1729,6 +1731,31 @@ function resultadosHTML(a, q){
   const r=buscarFuncs(q, new Set(a.pessoas.map(idP)));
   return r.length ? `<div style="display:grid;gap:6px">${r.map(f=>`<button type="button" class="btn small" data-eadd="${esc(idP(f))}" style="justify-content:flex-start;text-align:left;width:100%;white-space:normal"><span aria-hidden="true" style="font-size:1.1rem;color:var(--accent)">+</span> ${esc(rotC(f))}</button>`).join("")}</div>`
     : (buscarFuncs(q, new Set()).length ? `<p class="hint">Quem tem “${esc(q)}” já está na equipe.</p>` : `<p class="hint">Ninguém encontrado com “${esc(q)}”.</p>`);
+}
+/* ---------- pessoa que não está no cadastro: adicionada à mão (matrícula e CT obrigatórios) ---------- */
+// CTs que existem no cadastro (o mesmo CT que vai para a BASE / IW44), com o CT breve de cada um
+function ctsCadastro(){ const m=new Map(); todosFuncs().forEach(f=>{ if(f.ct && !m.has(f.ct)) m.set(f.ct, f.ctb||""); }); return [...m].sort((a,b)=>(a[1]||a[0]).localeCompare(b[1]||b[0],"pt")); }
+const rotCT = ([ct,ctb]) => ctb && ctb!==ct ? `${ctb} (${ct})` : ct;
+function manualHTML(){
+  const C=campo(), m=C.manual;
+  if(!m) return `<button type="button" class="btn small" data-emanual="abrir" style="margin-top:8px">+ Não está na lista? Adicionar manualmente</button>`;
+  const cts=ctsCadastro();
+  return `<div class="manual" id="cManual"><span class="pl">Adicionar manualmente</span>
+    <label class="f">Nome completo<input data-mn="nome" value="${esc(m.nome||"")}" autocomplete="off" autocapitalize="words" spellcheck="false"></label>
+    <label class="f"><span>Matrícula <b style="color:var(--err)">(obrigatória)</b></span><input data-mn="mat" value="${esc(m.mat||"")}" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+    <label class="f"><span>CT <b style="color:var(--err)">(obrigatório)</b></span><select data-mn="ct"><option value="">Escolha o CT</option>${cts.map(c=>`<option value="${esc(c[0])}"${m.ct===c[0]?" selected":""}>${esc(rotCT(c))}</option>`).join("")}</select></label>
+    ${m.erro?`<div class="issue err">${esc(m.erro)}</div>`:""}
+    <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn small primary" data-emanual="ok">Adicionar à equipe</button><button type="button" class="btn small" data-emanual="cancelar">Cancelar</button></div>
+    <p class="hint" style="margin:0">Fica marcado como “manual”. Depois, cadastre a pessoa na aba FUNCIONARIOS.</p></div>`;
+}
+function addManual(a){
+  const C=campo(), m=C.manual||{}, nome=String(m.nome||"").trim().replace(/\s+/g," "), mat=String(m.mat||"").trim().toUpperCase().replace(/\s+/g,"");
+  const err = nome.split(" ").length<2 ? "Escreva nome e sobrenome." : mat.length<3 ? "A matrícula é obrigatória." : !m.ct ? "Escolha o CT." : "";
+  if(err){ m.erro=err; return null; }
+  if(a.pessoas.some(p=>String(p.mat||"").toUpperCase()===mat)){ m.erro="Essa matrícula já está na equipe."; return null; }
+  const cad=todosFuncs().find(f=>String(f.mat||"").toUpperCase()===mat);
+  const p = cad ? {...cad} : {nome, mat, ct:m.ct, ctb:(ctsCadastro().find(c=>c[0]===m.ct)||[])[1]||"", manual:true};
+  a.pessoas.push(p); C.manual=null; C.busca=""; return {p, cad:!!cad};
 }
 // janelas de horário de cada período
 const JANELA = {"Manhã":["07:00","12:00"], "Tarde":["12:00","18:00"]};
@@ -1774,13 +1801,14 @@ function garantirCad(){ if(cadPedido) return; cadPedido=true; fetchCad(); }
 const bate = (x, y) => horOk(x) && horOk(y) && minH(x.ini) < minH(y.fim) && minH(y.ini) < minH(x.fim);
 const conflitos = (a, i) => a.ordens.map((x,j)=>j!==i && bate(x, a.ordens[i]) ? j+1 : null).filter(Boolean); // mesma equipe: ordens não podem se sobrepor
 // a equipe (CT + pessoas) é uma só para todas as ordens; ao abrir uma equipe salva, vem da 1ª ordem
-function equipeDe(a){ if(a.pessoas===undefined){ const o0=(a.ordens||[])[0]||{}; a.pessoas=(o0.pessoas||[]).map(p=>({nome:p.nome, mat:p.mat||"", ct:p.ct||o0.ct||"", ctb:p.ctb||""})); } return a; }
+function equipeDe(a){ if(a.pessoas===undefined){ const o0=(a.ordens||[])[0]||{}; a.pessoas=(o0.pessoas||[]).map(p=>({nome:p.nome, mat:p.mat||"", ct:p.ct||o0.ct||"", ctb:p.ctb||"", ...(p.manual?{manual:true}:{})})); } return a; }
 const ctsEquipe = a => [...new Set((a.pessoas||[]).map(p=>p.ct).filter(Boolean))].join(", ");
-function espalharEquipe(a){ equipeDe(a); (a.ordens||[]).forEach(o=>{ o.ct=ctsEquipe(a); o.pessoas=a.pessoas.map(p=>({nome:p.nome, mat:p.mat||"", ct:p.ct||"", ctb:p.ctb||""})); }); }
+function espalharEquipe(a){ equipeDe(a); (a.ordens||[]).forEach(o=>{ o.ct=ctsEquipe(a); o.pessoas=a.pessoas.map(p=>({nome:p.nome, mat:p.mat||"", ct:p.ct||"", ctb:p.ctb||"", ...(p.manual?{manual:true}:{})})); }); }
 function issuesO(a){
   equipeDe(a);
   const out=[], os=a.ordens||[];
   if(!a.pessoas.length) out.push("Equipe: adicione pelo menos uma pessoa (busque pelo nome ou pela matrícula).");
+  a.pessoas.filter(p=>p.manual && (!String(p.mat||"").trim() || !p.ct)).forEach(p=>out.push(`Equipe: ${p.nome} foi adicionado manualmente e precisa de matrícula e CT.`));
   if(!os.length) out.push("Adicione pelo menos uma ordem.");
   os.forEach((o,i)=>{ const n=`Ordem ${i+1}`;
     if(!/^\d{8}$/.test(o.ordem||"")) out.push(`${n}: escolha a ordem na lista ou digite o número com 8 dígitos.`);
@@ -1909,9 +1937,9 @@ function renderCampo(){
     const seg=(grp,opts,val)=>`<div class="seg" role="group">${opts.map(v=>`<button type="button" data-${grp}="1" data-v="${esc(v)}" aria-pressed="${val===v}">${esc(v)}</button>`).join("")}</div>`;
     const equipeHTML = `<section class="card" id="cEquipe"><h2><span>Equipe ${num}</span><span class="hint" style="text-transform:none;letter-spacing:0">${fmtD(a.dia)} · ${esc(a.periodo)}</span></h2>
       <label class="f">Adicionar pessoa (nome ou matrícula)<input id="cBusca" data-ebusca="1" value="${esc(C.busca||"")}" placeholder="Ex.: João ou TR2001" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search"></label>
-      <div id="cRes">${resultadosHTML(a, C.busca)}</div>
+      <div id="cRes">${resultadosHTML(a, C.busca)}</div><div id="cMan">${manualHTML()}</div>
       <div class="per"><span class="pl">Na equipe (${a.pessoas.length})</span>
-        <div class="mchips">${a.pessoas.map(p=>`<span class="mchip">${esc(rotC(p))}<button type="button" data-erm="${esc(idP(p))}" aria-label="Tirar ${esc(p.nome)} da equipe">×</button></span>`).join("") || `<span class="hint">Ninguém ainda: busque acima e toque no nome.</span>`}</div></div>
+        <div class="mchips">${a.pessoas.map(p=>`<span class="mchip"><span>${esc(rotC(p))}${p.manual?' <span style="color:var(--muted)">· manual</span>':""}</span><button type="button" data-erm="${esc(idP(p))}" aria-label="Tirar ${esc(p.nome)} da equipe">×</button></span>`).join("") || `<span class="hint">Ninguém ainda: busque acima e toque no nome.</span>`}</div></div>
       <p class="hint" style="margin:0">A mesma equipe vale para todas as ordens abaixo.</p></section>`;
     const blocos=a.ordens.map((o,i)=>{ const c=conflitos(a,i), j=JANELA[o.periodo];
       return `<section class="card" data-ordem="${o.k}"${c.length?' style="border-color:var(--err)"':""}><h2><span>Ordem ${i+1}</span>${a.ordens.length>1?`<button type="button" class="btn small ghost danger" data-crmord="${o.k}">${confRm==="o:"+o.k?"Confirmar remoção":"Remover ordem"}</button>`:""}</h2>
@@ -1977,14 +2005,20 @@ async function lancarDia(){
 document.addEventListener("click", ev=>{
   if(!modoCampo()) return; const t=ev.target.closest("button"); if(!t || !t.closest("#vApont, #bar")) return;
   const C=campo(), a=C.atual, ds=t.dataset;
-  if(t.id==="cNovo"){ C.busca=""; C.atual=novoItem(C.dia); C.passo="periodo"; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); return; }
+  if(t.id==="cNovo"){ C.busca=""; C.manual=null; C.atual=novoItem(C.dia); C.passo="periodo"; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); return; }
   if(t.hasAttribute("data-c-hoje")){ C.dia=todayISO(); confRm=null; save(); renderCampo(); return; }
-  if(ds.cEdit){ const it=itensDia(C.dia).find(x=>x.id===ds.cEdit); if(it){ C.busca=""; C.atual=semMarcas(it); C.passo="periodo"; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); } return; }
+  if(ds.cEdit){ const it=itensDia(C.dia).find(x=>x.id===ds.cEdit); if(it){ C.busca=""; C.manual=null; C.atual=semMarcas(it); C.passo="periodo"; C.mostrarErros=false; confRm=null; save(); renderCampo(); window.scrollTo({top:0}); } return; }
   if(ds.cDel){ if(confRm!=="c:"+ds.cDel){ confRm="c:"+ds.cDel; renderCampo(); return; } C.dias[C.dia].itens=itensDia(C.dia).filter(x=>x.id!==ds.cDel); confRm=null; filaC({op:"excluir", id:ds.cDel}); if((C.lanc||{})[C.dia]) (C.lancMudou ||= {})[C.dia]=true; renderCampo(); toast("Equipe excluída."); return; }
   if(ds.cper || ds.ccl || ds.ccn){ a[ds.cper?"periodo":ds.ccl?"clima":"cond"]=ds.v; save(); renderCampo(); return; }
   if(ds.eadd){ equipeDe(a); const f=todosFuncs().find(x=>idP(x)===ds.eadd); if(f && !a.pessoas.some(p=>idP(p)===idP(f))) a.pessoas.push({...f}); save(); renderCampo();
     const b=$("cBusca"); if(b){ b.focus(); b.setSelectionRange(b.value.length,b.value.length); } toast(f?nomeCurto(f.nome)+" na equipe.":"Não achei essa pessoa no cadastro."); return; }
   if(ds.csel){ const o=a.ordens.find(x=>x.k===ds.csel); if(o){ o.ordem=ds.v; o.busca=ds.v; marcarLista(o); save(); renderCampo(); } return; }
+  if(ds.emanual){ equipeDe(a); const C=campo();
+    if(ds.emanual==="abrir"){ const q=String(C.busca||"").trim(), temNum=/\d/.test(q); C.manual={nome:temNum?"":q, mat:temNum?q.toUpperCase():"", ct:""}; save(); renderCampo(); const el=document.querySelector(temNum||!q?'[data-mn="nome"]':'[data-mn="mat"]'); if(el) el.focus(); return; }
+    if(ds.emanual==="cancelar"){ C.manual=null; save(); renderCampo(); return; }
+    const r=addManual(a); save(); renderCampo();
+    if(r) toast(r.cad ? `Essa matrícula já está no cadastro: ${nomeCurto(r.p.nome)} entrou pelo cadastro.` : `${nomeCurto(r.p.nome)} na equipe (manual).`);
+    return; }
   if(ds.erm){ equipeDe(a); a.pessoas=a.pessoas.filter(p=>idP(p)!==ds.erm); save(); renderCampo(); return; }
   if(ds.ect){ equipeDe(a); if(a.ct!==ds.v) a.pessoas=[]; a.ct=ds.v; save(); renderCampo(); return; }
   if(ds.etodos){ equipeDe(a); const fs=funcsCT(a.ct), todos=fs.length && fs.every(f=>a.pessoas.some(p=>idP(p)===idP(f)));
@@ -2024,6 +2058,7 @@ document.addEventListener("input", ev=>{ const t=ev.target; if(!modoCampo() || !
       if(s1) s1.innerHTML=sugOrdemHTML(o); if(s2) s2.innerHTML=infoOrdemHTML(o);
       if(s3) s3.innerHTML=foraDaLista(o)?'Observação <b style="color:var(--err)">(obrigatória: ordem fora da lista)</b>':"Observação (opcional)"; } }
   else if(t.dataset.cobs){ const o=a.ordens.find(x=>x.k===t.dataset.cobs); if(o){ o.obs=t.value; save(); } }
+  else if(t.dataset.mn){ const C=campo(); if(C.manual){ C.manual[t.dataset.mn]=t.value; C.manual.erro=""; save(); } }
   else if(t.dataset.ebusca){ campo().busca=t.value; const r=$("cRes"); if(r) r.innerHTML=resultadosHTML(equipeDe(a), t.value); }
   else if(t.dataset.cpct){ const o=a.ordens.find(x=>x.k===t.dataset.cpct); if(o){ o.pct=+t.value; const b=t.closest(".av"); b.classList.remove("unset"); b.querySelector(".pct").textContent=t.value+"%"; save(); } } });
 document.addEventListener("change", ev=>{ if(!modoCampo() || ev.target.id!=="cDiaTopo") return; const C=campo(), v=ev.target.value;

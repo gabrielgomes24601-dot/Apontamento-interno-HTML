@@ -577,7 +577,12 @@ function subpasta_(pai, nome) {
   return it.hasNext() ? it.next() : pai.createFolder(nome);
 }
 
+// A planilha é aberta uma vez por pedido. A preparação das abas (criar, migrar a BASE antiga) roda só quando
+// falta alguma aba ou a versão mudou, e tenta de novo se outro pedido estiver mexendo nas abas ao mesmo tempo.
+let SS_ = null;
+const VERSAO_ABAS = '10';
 function planilha_() {
+  if (SS_) return SS_;
   const props = PropertiesService.getScriptProperties();
   const id = props.getProperty('BASE_ID');
   let ss = null;
@@ -587,6 +592,19 @@ function planilha_() {
     DriveApp.getFileById(ss.getId()).moveTo(pasta_());
     props.setProperty('BASE_ID', ss.getId());
   }
+  const nomes = ss.getSheets().map(a => a.getName());
+  if (props.getProperty('ABAS_V') !== VERSAO_ABAS || Object.keys(ABAS).some(n => nomes.indexOf(n) < 0)) {
+    for (let t = 0; ; t++) {
+      try { prepararAbas_(ss); break; }
+      catch (e) { if (t >= 2) throw e; Utilities.sleep(800 * (t + 1)); SpreadsheetApp.flush(); ss = SpreadsheetApp.openById(ss.getId()); }
+    }
+    props.setProperty('ABAS_V', VERSAO_ABAS);
+  }
+  SS_ = ss;
+  return ss;
+}
+
+function prepararAbas_(ss) {
   // versão anterior: a aba BASE era do fluxo do analista. Agora BASE é a de lançamento (IW44).
   // Se a antiga tiver dados, ela é renomeada (nada é apagado); se estiver só com o cabeçalho, sai.
   const bAnt = ss.getSheetByName('BASE');
@@ -608,7 +626,6 @@ function planilha_() {
   });
   const sobra = ss.getSheetByName('Página1') || ss.getSheetByName('Sheet1');
   if (sobra && ss.getSheets().length > 1) ss.deleteSheet(sobra);
-  return ss;
 }
 
 function resp(obj) {

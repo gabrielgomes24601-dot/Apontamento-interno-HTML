@@ -1,23 +1,21 @@
 /**
  * Apontamento Interno — servidor (Google Apps Script)
- * (projeto próprio, separado dos apontamentos de terceiros)
  *
  * O que faz:
- *  - Recebe o apontamento do formulário, envia por e-mail com a planilha anexa,
- *    guarda o .xlsx no Google Drive e grava cada linha na planilha BASE (histórico).
- *  - Guarda o cadastro central de empresas e funcionários (só o administrador altera, com a senha mestre).
- *  - Não envia duas vezes o mesmo envio (o formulário pode tentar de novo quando volta a internet).
+ *  - Login dos usuários (sessão assinada de 30 dias).
+ *  - Guarda as equipes do campo (abas EQUIPES e ORDENS APONTADAS) e monta a aba BASE no formato da IW44.
+ *  - "Lançar o dia": e-mail com a tabela das equipes e o Excel da IW44 (registro na aba LANCAMENTOS).
+ *  - Lê a lista de ordens (aba ORDENS) e o cadastro de funcionários (aba FUNCIONARIOS); o analista altera o cadastro.
  *
- * IMPORTANTE: troque as senhas em USUARIOS SOMENTE aqui no Apps Script.
- * Não coloque senha no GitHub (lá o código é público): no repositório fica 'TROQUE_AQUI'.
+ * IMPORTANTE: troque as senhas em USUARIOS e o e-mail em DESTINO_CAMPO SOMENTE aqui no Apps Script.
+ * Não coloque senha nem e-mail no GitHub (lá o código é público): no repositório fica 'TROQUE_AQUI'.
  */
 
-const DESTINO = 'pcm@linsagro.com.br';       // para onde vão os e-mails do fluxo antigo (analista)
 // Para onde vai o e-mail do "Lançar o dia" (campo). Troque SOMENTE aqui no Apps Script (o GitHub é público).
 // Vários e-mails: separe por vírgula. O e-mail sai da conta Google que implantou o script.
 const DESTINO_CAMPO = 'TROQUE_AQUI';
 const CHAVE = 'apont-interno-2026';           // igual à do formulário
-// Usuários do formulário. nivel 'analista' acessa a Área do administrador; 'campo' só faz apontamento.
+// Usuários do formulário. Os dois fazem apontamento; 'analista' também altera o cadastro de funcionários.
 // Usuário com senha 'TROQUE_AQUI' não consegue entrar. Trocar a senha derruba as sessões abertas daquele usuário.
 const USUARIOS = {
   'GS56311': { senha: 'TROQUE_AQUI', nivel: 'analista' },
@@ -26,26 +24,9 @@ const USUARIOS = {
 const SESSAO_DIAS = 30;                          // depois disso o aparelho pede login de novo
 const PASTA = 'Apontamento Interno';               // pasta no seu Google Drive
 
-// E-mails a mais SÓ para uma empresa (vão em cópia, além do DESTINO).
-// Use o nome da empresa exatamente como está no cadastro. Vários e-mails: separe por vírgula.
-const EMAILS_EXTRAS = {
-  // 'Montec': 'fiscal@exemplo.com.br',
-  // 'Jato Dois Irmãos': 'pessoa1@exemplo.com.br, pessoa2@exemplo.com.br',
-};
-
 const ABAS = {
-  REGISTRO: ['RECEBIDO EM', 'ID ENVIO', 'EMPRESA', 'DATA', 'ENVIO Nº', 'SITUAÇÃO', 'MOTIVO DO REENVIO', 'ENCARREGADO', 'PESSOAS', 'ARQUIVO', 'ANEXOS', 'USUÁRIO'],
   // BASE: formato de lançamento na IW44 (uma linha por pessoa × ordem). OPERAÇÃO fica amarela e vazia por enquanto.
   BASE: ['DATA', 'ORDEM', 'OPERAÇÃO', 'CT', 'MATRÍCULA', 'COLABORADOR', 'INÍCIO', 'FIM', 'HORAS', 'UNIDADE', 'PERÍODO', '% CONCLUSÃO', 'OBSERVAÇÃO', 'APONTADOR', 'ID EQUIPE', 'ATUALIZADO EM'],
-  // fluxo antigo do analista (5 telas)
-  'BASE ANALISTA': ['ID ENVIO', 'RECEBIDO EM', 'ENVIO Nº', 'SITUAÇÃO', 'EMPRESA', 'DATA', 'MATRÍCULA', 'COLABORADOR', 'ENTRADA', 'SAÍDA ALMOÇO',
-         'VOLTA ALMOÇO', 'SAÍDA', 'TOTAL', 'ORDEM', 'ÁREA', 'SUB-ÁREA', 'DESCRIÇÃO SERVIÇOS', 'STATUS DA ORDEM', 'OBSERVAÇÃO',
-         'ENCARREGADO', 'MOTIVO DO REENVIO', 'EQUIPE', 'INÍCIO ESPERA LT', 'FIM ESPERA LT', 'TEMPO ESPERA LT',
-         'MODALIDADE', 'RECURSO', 'LOCAL DE INSTALAÇÃO', 'FORA DA BASE'],
-  SETORES: ['SETOR', 'E-MAILS (CÓPIA)'],
-  EMAILS_EMPRESAS: ['EMPRESA', 'E-MAILS (CÓPIA)'],
-  RASCUNHOS: ['EMPRESA', 'DATA', 'APARELHO', 'ID DO APARELHO', 'ATUALIZADO', 'TELA', 'ARQUIVO'],
-  EMPRESAS: ['EMPRESA', 'LINK (#)'],
   FUNCIONARIOS: ['CT', 'CT breve', 'COLABORADOR', 'MATRÍCULA', 'ORIGEM'],
   EQUIPES: ['ID', 'USUÁRIO', 'DIA', 'PERÍODO', 'CLIMA', 'CONDIÇÃO', 'REGISTRADO EM', 'ATUALIZADO EM', 'EXCLUÍDO'],
   LANCAMENTOS: ['LANÇADO EM', 'USUÁRIO', 'DIA', 'EQUIPES', 'ENVIO Nº', 'ENVIADO PARA'],
@@ -77,104 +58,18 @@ function doPost(e) {
   if (!s) return resp({ ok: false, erro: 'sessão expirada' });
   const soAnalista = () => resp({ ok: false, erro: 'só o analista pode fazer isso' });
 
-  // rascunho do dia: para continuar o preenchimento em outro aparelho (sem as fotos)
   // campo: cada equipe salva no aparelho é copiada para a aba EQUIPES (histórico de cada usuário)
   if (p.acao === 'equipeSalvar') return comTrava_(() => equipeSalvar_(p.item || {}, s));
   if (p.acao === 'equipeExcluir') return comTrava_(() => equipeExcluir_(p.id, s));
   if (p.acao === 'equipesDia') return resp({ ok: true, itens: equipesDia_(p.dia, s), lancado: ultimoLancamento_(p.dia, s) });
   if (p.acao === 'lancarDia') return comTrava_(() => lancarDia_(p, s));
 
-  if (p.acao === 'rascunho') return comTrava_(() => salvarRascunho_(p));
-  if (p.acao === 'buscarRascunho') return resp({ ok: true, rascunho: buscarRascunho_(p.empresa, p.data) });
-  if (p.acao === 'apagarRascunho') return comTrava_(() => { apagarRascunho_(p.empresa, p.data); return { ok: true }; });
-
-  if (p.acao === 'setores') {
-    if (s.nivel !== 'analista') return soAnalista();
-    return resp({ ok: true, setores: lerSetores_(), empresas: lerMapa_('EMAILS_EMPRESAS') });
-  }
-  if (p.acao === 'salvarSetores') {
-    if (s.nivel !== 'analista') return soAnalista();
-    return comTrava_(() => { salvarSetores_(p.setores || {}); return { ok: true }; });
-  }
-  if (p.acao === 'salvarEmailsEmpresas') {
-    if (s.nivel !== 'analista') return soAnalista();
-    return comTrava_(() => { salvarMapa_('EMAILS_EMPRESAS', p.empresas || {}); return { ok: true }; });
-  }
-  if (p.acao === 'relatorio') {
-    if (s.nivel !== 'analista') return soAnalista();
-    return resp({ ok: true, linhas: relatorio_(p.empresa, p.de, p.ate) });
-  }
-
   if (p.acao === 'salvarCadastro') {
     if (s.nivel !== 'analista') return soAnalista();
     return comTrava_(() => { salvarCadastro_(p.cadastro); return { ok: true }; });
   }
 
-  return comTrava_(() => receberEnvio_(p, s));
-}
-
-/* ---------------- envio do apontamento ---------------- */
-
-function receberEnvio_(p, s) {
-  if (!p.id || !p.arquivo || !p.nomeArquivo) return { ok: false, erro: 'envio incompleto' };
-  const ss = planilha_();
-  const reg = ss.getSheetByName('REGISTRO');
-
-  // já recebido? (o formulário reenviou depois de cair a internet) → não manda de novo
-  const ids = reg.getLastRow() > 1 ? reg.getRange(2, 2, reg.getLastRow() - 1, 1).getValues().map(r => r[0]) : [];
-  if (ids.indexOf(p.id) >= 0) return { ok: true, repetido: true };
-
-  const xlsx = Utilities.newBlob(Utilities.base64Decode(p.arquivo),
-    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', p.nomeArquivo);
-
-  const extras = (p.anexos || []).map(a => Utilities.newBlob(Utilities.base64Decode(a.b64), a.tipo || 'application/octet-stream', a.nome || 'anexo'));
-
-  MailApp.sendEmail({
-    to: DESTINO,
-    cc: copias_(p),
-    subject: p.assunto || ('APONTAMENTO INTERNO | ' + p.empresa + ' | ' + p.data),
-    body: p.corpo || '',
-    attachments: [xlsx].concat(extras),
-    name: 'Apontamento Interno'
-  });
-
-  const arquivo = pasta_().createFile(xlsx);
-  let linksAnexos = '';
-  if (extras.length) {
-    const sub = subpasta_(pasta_(), 'Anexos');
-    linksAnexos = extras.map(b => { b.setName(p.empresa + ' ' + String(p.data).replace(/\//g, '-') + ' - ' + b.getName()); return sub.createFile(b).getUrl(); }).join('\n');
-  }
-  const agora = new Date();
-
-  // envios anteriores da mesma empresa + data passam a "SUBSTITUÍDO"
-  marcarSubstituidos_(reg, 3, 4, 6, p.empresa, p.data);
-  const base = ss.getSheetByName('BASE ANALISTA');
-  marcarSubstituidos_(base, 5, 6, 4, p.empresa, p.data);
-
-  reg.appendRow([agora, p.id, p.empresa, "'" + p.data, p.envio || 1, 'VÁLIDO', p.motivo || '', p.encarregado || '', p.pessoas || '', arquivo.getUrl(), linksAnexos, s.usuario]);
-
-  const linhas = (p.linhas || []).map(l => [p.id, agora, p.envio || 1, 'VÁLIDO', p.empresa, "'" + p.data, l.mat ? "'" + l.mat : '', l.nome,
-    l.entrada, l.saidaAlm || '', l.voltaAlm || '', l.saida, l.total, l.ordem, l.setor || '', l.solicitante || '', l.desc || '',
-    l.status || '', l.obs || '', p.encarregado || '', p.motivo || '', l.equipe || '', l.ltIni || '', l.ltFim || '', l.ltTempo || '',
-    l.modalidade || '', l.recurso || '', l.local || '', l.fora || '']);
-  if (linhas.length) base.getRange(base.getLastRow() + 1, 1, linhas.length, linhas[0].length).setValues(linhas);
-
-  // o dia foi enviado: o rascunho não serve mais
-  const m = String(p.data || '').match(/(\d{2})\/(\d{2})\/(\d{4})/);
-  if (m) apagarRascunho_(p.empresa, m[3] + '-' + m[2] + '-' + m[1]);
-
-  return { ok: true };
-}
-
-function marcarSubstituidos_(aba, colEmp, colData, colSit, empresa, data) {
-  const n = aba.getLastRow() - 1;
-  if (n < 1) return;
-  const vals = aba.getRange(2, 1, n, aba.getLastColumn()).getDisplayValues();
-  vals.forEach((r, i) => {
-    if (r[colEmp - 1] === empresa && r[colData - 1] === data && r[colSit - 1] === 'VÁLIDO') {
-      aba.getRange(i + 2, colSit).setValue('SUBSTITUÍDO');
-    }
-  });
+  return resp({ ok: false, erro: 'ação desconhecida' });
 }
 
 /* ---------------- cadastro central ---------------- */
@@ -192,12 +87,8 @@ function colunasFunc_(aba) {
 
 function lerCadastro_() {
   const ss = planilha_();
-  const emp = ss.getSheetByName('EMPRESAS'), fun = ss.getSheetByName('FUNCIONARIOS');
-  const empresas = emp.getLastRow() > 1
-    ? emp.getRange(2, 1, emp.getLastRow() - 1, 2).getDisplayValues().filter(r => r[0]).map(r => ({ nome: r[0], slug: r[1] }))
-    : [];
+  const fun = ss.getSheetByName('FUNCIONARIOS');
   const funcionarios = {};
-  empresas.forEach(e => funcionarios[e.nome] = []);
   if (fun.getLastRow() > 1) {
     const c = colunasFunc_(fun), g = (r, i) => i >= 0 ? String(r[i] || '').trim() : '';
     fun.getRange(2, 1, fun.getLastRow() - 1, c.largura).getDisplayValues().forEach(r => {
@@ -205,16 +96,16 @@ function lerCadastro_() {
       if (ct && nome) (funcionarios[ct] = funcionarios[ct] || []).push({ nome: nome, mat: g(r, c.mat), ctb: g(r, c.ctb), origem: g(r, c.origem) });
     });
   }
-  return { empresas: empresas, funcionarios: funcionarios };
+  return { funcionarios: funcionarios };
 }
 
 // grava respeitando as colunas que a aba já tem (CT breve e ORIGEM não se perdem quando o analista cadastra alguém)
 function salvarCadastro_(c) {
   const ss = planilha_();
-  const emp = ss.getSheetByName('EMPRESAS'), fun = ss.getSheetByName('FUNCIONARIOS');
-  [emp, fun].forEach(a => { if (a.getLastRow() > 1) a.getRange(2, 1, a.getLastRow() - 1, a.getLastColumn()).clearContent(); });
-  const e = (c.empresas || []).map(x => [x.nome, x.slug || '']);
-  if (e.length) emp.getRange(2, 1, e.length, 2).setValues(e);
+  const fun = ss.getSheetByName('FUNCIONARIOS');
+  const k0 = colunasFunc_(fun);
+  if (!Object.keys((c && c.funcionarios) || {}).some(n => (c.funcionarios[n] || []).length)) throw new Error('cadastro vazio: nada foi alterado');
+  if (fun.getLastRow() > 1) fun.getRange(2, 1, fun.getLastRow() - 1, Math.max(fun.getLastColumn(), k0.largura)).clearContent();
   const k = colunasFunc_(fun), f = [];
   Object.keys(c.funcionarios || {}).forEach(n => (c.funcionarios[n] || []).forEach(x => {
     const r = new Array(k.largura).fill(''), put = (i, v) => { if (i >= 0) r[i] = v; };
@@ -225,117 +116,6 @@ function salvarCadastro_(c) {
     fun.getRange(2, k.mat + 1, f.length, 1).setNumberFormat('@'); // matrícula como texto
     fun.getRange(2, 1, f.length, k.largura).setValues(f);
   }
-}
-
-/* ---------------- apoio ---------------- */
-
-/* ---------------- e-mails em cópia: por empresa (código) + por setor (área do administrador) ---------------- */
-
-function copias_(p) {
-  const lista = extrasDe_(p.empresa).split(',');
-  const porSetor = lerSetores_();
-  const setores = {};
-  (p.linhas || []).forEach(l => { if (l.setor) setores[String(l.setor).trim().toLowerCase()] = true; });
-  Object.keys(porSetor).forEach(s => { if (setores[s.trim().toLowerCase()]) lista.push.apply(lista, String(porSetor[s]).split(/[,;\s]+/)); });
-  const vistos = {};
-  return lista.map(e => e.trim()).filter(e => /@/.test(e) && !vistos[e.toLowerCase()] && (vistos[e.toLowerCase()] = true)).join(',');
-}
-
-// abas de duas colunas (nome → e-mails)
-function lerMapa_(nomeAba) {
-  const aba = planilha_().getSheetByName(nomeAba), out = {};
-  if (aba && aba.getLastRow() > 1) aba.getRange(2, 1, aba.getLastRow() - 1, 2).getDisplayValues().forEach(r => { if (r[0]) out[r[0]] = r[1]; });
-  return out;
-}
-function salvarMapa_(nomeAba, m) {
-  const aba = planilha_().getSheetByName(nomeAba);
-  if (aba.getLastRow() > 1) aba.getRange(2, 1, aba.getLastRow() - 1, 2).clearContent();
-  const linhas = Object.keys(m).filter(s => String(m[s] || '').trim()).map(s => [s, String(m[s]).trim()]);
-  if (linhas.length) aba.getRange(2, 1, linhas.length, 2).setValues(linhas);
-}
-
-function lerSetores_() {
-  const aba = planilha_().getSheetByName('SETORES'), out = {};
-  if (aba.getLastRow() > 1) aba.getRange(2, 1, aba.getLastRow() - 1, 2).getDisplayValues().forEach(r => { if (r[0]) out[r[0]] = r[1]; });
-  return out;
-}
-
-function salvarSetores_(m) {
-  const aba = planilha_().getSheetByName('SETORES');
-  if (aba.getLastRow() > 1) aba.getRange(2, 1, aba.getLastRow() - 1, 2).clearContent();
-  const linhas = Object.keys(m).filter(s => String(m[s] || '').trim()).map(s => [s, String(m[s]).trim()]);
-  if (linhas.length) aba.getRange(2, 1, linhas.length, 2).setValues(linhas);
-}
-
-/* ---------------- rascunhos (continuar em outro aparelho) ---------------- */
-
-function linhaRascunho_(aba, empresa, data) {
-  if (aba.getLastRow() < 2) return 0;
-  const v = aba.getRange(2, 1, aba.getLastRow() - 1, 2).getDisplayValues();
-  for (let i = 0; i < v.length; i++) if (v[i][0] === empresa && v[i][1] === data) return i + 2;
-  return 0;
-}
-
-function salvarRascunho_(p) {
-  if (!p.empresa || !/^\d{4}-\d{2}-\d{2}$/.test(p.data || '') || !p.conteudo) return { ok: false, erro: 'rascunho incompleto' };
-  const aba = planilha_().getSheetByName('RASCUNHOS'), n = linhaRascunho_(aba, p.empresa, p.data);
-  if (n) {
-    const r = aba.getRange(n, 1, 1, 7).getDisplayValues()[0];
-    // outro aparelho salvou depois da última versão que este aparelho conhece: avisa em vez de sobrescrever
-    if (!p.forcar && r[3] !== p.aparelho && r[4] > String(p.base || '')) {
-      return { ok: false, conflito: true, rascunho: { aparelhoNome: r[2], aparelho: r[3], atualizado: r[4], passo: r[5], conteudo: lerArquivo_(r[6]) } };
-    }
-  }
-  const agora = new Date().toISOString();
-  const pasta = subpasta_(pasta_(), 'Rascunhos'), nome = p.empresa + ' ' + p.data + '.json';
-  let id = n ? aba.getRange(n, 7).getDisplayValue() : '';
-  let arq = null;
-  if (id) { try { arq = DriveApp.getFileById(id); arq.setContent(p.conteudo); } catch (e) { arq = null; } }
-  if (!arq) arq = pasta.createFile(nome, p.conteudo, 'application/json');
-  const linha = [p.empresa, "'" + p.data, p.aparelhoNome || '', p.aparelho || '', "'" + agora, p.passo || '', arq.getId()];
-  if (n) aba.getRange(n, 1, 1, 7).setValues([linha]); else aba.appendRow(linha);
-  return { ok: true, atualizado: agora };
-}
-
-function buscarRascunho_(empresa, data) {
-  const aba = planilha_().getSheetByName('RASCUNHOS'), n = linhaRascunho_(aba, empresa, data);
-  if (!n) return null;
-  const r = aba.getRange(n, 1, 1, 7).getDisplayValues()[0];
-  const conteudo = lerArquivo_(r[6]);
-  return conteudo ? { aparelhoNome: r[2], aparelho: r[3], atualizado: r[4], passo: r[5], conteudo: conteudo } : null;
-}
-
-function apagarRascunho_(empresa, data) {
-  const aba = planilha_().getSheetByName('RASCUNHOS'), n = linhaRascunho_(aba, empresa, data);
-  if (!n) return;
-  const id = aba.getRange(n, 7).getDisplayValue();
-  try { if (id) DriveApp.getFileById(id).setTrashed(true); } catch (e) {}
-  aba.deleteRow(n);
-}
-
-function lerArquivo_(id) { try { return id ? DriveApp.getFileById(id).getBlob().getDataAsString('UTF-8') : ''; } catch (e) { return ''; } }
-
-/* ---------------- planilha do período (área do administrador) ---------------- */
-
-function relatorio_(empresa, de, ate) {
-  const iso = s => { const m = String(s || '').match(/(\d{2})\/(\d{2})\/(\d{4})/); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; };
-  const a = iso(de), b = iso(ate), base = planilha_().getSheetByName('BASE ANALISTA');
-  if (base.getLastRow() < 2) return [];
-  const n = ABAS['BASE ANALISTA'].length;
-  return base.getRange(2, 1, base.getLastRow() - 1, n).getDisplayValues()
-    .filter(r => r[3] === 'VÁLIDO' && r[4] === empresa && iso(r[5]) >= a && iso(r[5]) <= b)
-    .map(r => ({ envio: r[2], data: r[5], mat: r[6], nome: r[7], entrada: r[8], saidaAlm: r[9], voltaAlm: r[10], saida: r[11], total: r[12],
-      ordem: r[13], setor: r[14], solicitante: r[15], desc: r[16], status: r[17], obs: r[18], encarregado: r[19],
-      equipe: r[21], ltIni: r[22], ltFim: r[23], ltTempo: r[24], modalidade: r[25], recurso: r[26], local: r[27], fora: r[28] }));
-}
-
-// e-mails em cópia da empresa: os da Área do administrador (aba EMAILS_EMPRESAS) + os fixos em EMAILS_EXTRAS
-function extrasDe_(empresa) {
-  const alvo = String(empresa || '').trim().toLowerCase(), lista = [];
-  [EMAILS_EXTRAS, lerMapa_('EMAILS_EMPRESAS')].forEach(m => Object.keys(m).forEach(n => {
-    if (n.trim().toLowerCase() === alvo) lista.push.apply(lista, String(m[n]).split(/[,;\s]+/));
-  }));
-  return lista.filter(e => /@/.test(e)).join(',');
 }
 
 /* ---------------- campo: histórico das equipes (aba EQUIPES) ---------------- */
